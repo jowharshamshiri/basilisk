@@ -1,0 +1,15 @@
+-- Copyright 2026 The basilisk contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What RFC 7617 says of the credentials, in terms of basilisk's model.
+
+from RattleGenerated.Prelude use List, [], ℕ, ◌++◌, ◌∷◌
+from Rattle.basilisk.specs.Base64 use STANDARD, encoded
+
+-- "Basic " in ASCII.
+abbrev pub scheme : List ℕ
+scheme = [ 66, 97, 115, 105, 99, 32 ]
+
+-- A colon is 58.
+abbrev pub credentials : List ℕ → List ℕ → List ℕ
+credentials user password = scheme ++ encoded STANDARD (user ++ (58 ∷ password))

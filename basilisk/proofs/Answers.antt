@@ -1,0 +1,273 @@
+-- Copyright 2026 The basilisk contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The goals that the default tactic leaves, from the lemmas on one character and on one group.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Answers ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, length, refl, take, true, ℕ, ⊤,
+    ◌&&◌, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.basilisk.crate.needs use
+    decode_forgiving-returns-goal, decode_whole-returns-in-Err-goal, impl-Decoder-finish-returns-goal,
+    impl-Decoder-read-loop-rest-init-goal, impl-Decoder-read-loop-rest-preserved-goal,
+    impl-Decoder-read-returns-in-Err-goal, impl-Decoder-read-returns-then-len-eq0-goal,
+    impl-Decoder-take-returns-else-value-goal, impl-Decoder-take-returns-goal, impl-Decoder-take_pad-returns-goal,
+    impl-Decoder-with_rules-invariant_of-result-goal,
+    impl-Encoder-take-returns-goal, impl-Encoding-encode_into-returns-goal, read_groups-loop-rest-init-goal,
+    read_groups-loop-rest-preserved-goal
+from Rattle.basilisk.crate.proofs.Steps use
+    Kept, ends, ends-three, ends-two, extends-itself, extends-more, extends-then, fails, fills, finishes,
+    first-three, first-two, holds, kept-character, kept-end, kept-full, kept-refused, left-three, left-two,
+    prepend-twice, reads-group, refused-any, remaining-end, remaining-open, spelled-more, value-at
+from Rattle.basilisk.specs.Base64 use
+    Tells, bytes_of, digit, is_empty, is_space, one_byte, pad, prepend, two_bytes, value
+from Rattle.basilisk.specs.Lemmas.Forgiving use forgiven-in_one_pass
+from Rattle.basilisk.specs.Lemmas.Roundtrip use digit-value
+from Rattle.basilisk.types use Base64Error
+from Rattle.basilisk.specs.Pieces use
+    Appends, Decodes_piece, Reads_piece, counted, group_bytes, remaining, spelled
+from Rattle.core.specs.Lemmas.Unsafe.Elements use written_next
+from native.List use replicate
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Encoding.
+
+pub impl-Encoding-encode_into-returns {𝓁} : impl-Encoding-encode_into-returns-goal {𝓁}
+impl-Encoding-encode_into-returns known = grind (append-nil, known.write_groups-rest.ensures.keeps [])
+
+pub impl-Encoder-take-returns {𝓁} : impl-Encoder-take-returns-goal {𝓁}
+impl-Encoder-take-returns known = let it = known.fields_of-self in elim known.if-count-eq2.branch [
+    inl way ↦ (grind_qf, λ more.
+      let held = first-two it.held way.element-self-held.value way.element-self-held-2.value
+            way.element-self-held.is way.element-self-held-2.is in
+      grind (append_assoc, held))
+  | inr way ↦ (grind_qf, λ more.
+      grind (append_assoc, written_next it.held it.count known.args.byte (omega (known.ranges-fields_of-self.self-held-length,
+          known.invariant_of-self.fits, way.if-count-eq2.is))))
+  ]
+
+-- Decoding.
+
+pub decode_forgiving-returns {𝓁} : decode_forgiving-returns-goal {𝓁}
+decode_forgiving-returns known =
+  subst (λ meaning. Tells meaning known.decode_whole.result) (sym (forgiven-in_one_pass known.args.text.now))
+    known.decode_whole.ensures.value
+
+pub impl-Decoder-with_rules-invariant_of-result {𝓁} : impl-Decoder-with_rules-invariant_of-result-goal {𝓁}
+unfolding replicate
+impl-Decoder-with_rules-invariant_of-result known = record {
+  fits = omega;
+  are_values = (omega, (omega, (omega, tt)));
+  pads_two = λ is. absurd grind;
+  ends_empty = λ _. refl;
+}
+
+pub impl-Decoder-read-loop-rest-init {𝓁} : impl-Decoder-read-loop-rest-init-goal {𝓁}
+impl-Decoder-read-loop-rest-init known = (known.requires, extends-itself known.args.bytes.old, λ more. refl)
+
+pub read_groups-loop-rest-init {𝓁} : read_groups-loop-rest-init-goal {𝓁}
+read_groups-loop-rest-init known = (omega, extends-itself known.args.bytes.old, λ more. refl)
+
+pub read_groups-loop-rest-preserved {𝓁} : read_groups-loop-rest-preserved-goal {𝓁}
+read_groups-loop-rest-preserved known =
+  let before = known.loop-rest.invariant in
+  let group = group_bytes known.in-Some.field-0 known.in-Some-value.field-0 known.in-Some-value-2.field-0
+        known.in-Some-value-3.field-0 in
+  (grind (before.0), 
+    extends-then known.args.bytes.old known.loop-rest.bytes known.borrow-read_three.new before.1
+      (grind (extends-more known.loop-rest.bytes group, known.read_three.ensures.value)), λ more.
+    let read = reads-group known.args.rules known.loop-rest.rest.now known.split_at-rest.result.1.now more
+          known.element-rest.value known.element-rest-2.value known.element-rest-3.value known.element-rest-4.value
+          known.in-Some.field-0 known.in-Some-value.field-0 known.in-Some-value-2.field-0 known.in-Some-value-3.field-0
+          known.element-rest.is known.element-rest-2.is known.element-rest-3.is known.element-rest-4.is
+          known.split_at-rest.ensures.rest
+          (sym known.value-a.ensures.value ∙ known.in-Some.is) (sym known.value-b.ensures.value ∙ known.in-Some-value.is)
+          (sym known.value-c.ensures.value ∙ known.in-Some-value-2.is)
+          (sym known.value-d.ensures.value ∙ known.in-Some-value-3.is) in
+    let rest = bytes_of known.args.rules (counted known.args.rules (known.split_at-rest.result.1.now ++ more)) in
+    ap (λ it. prepend it rest) known.read_three.ensures.value ∙ prepend-twice known.loop-rest.bytes group rest
+    ∙ ap (prepend known.loop-rest.bytes) (sym read) ∙ before.2 more)
+
+pub impl-Decoder-read-returns-then-len-eq0 {𝓁} : impl-Decoder-read-returns-then-len-eq0-goal {𝓁}
+impl-Decoder-read-returns-then-len-eq0 known =
+  let kept = kept-full known.args.self.old known.loop-rest.self known.borrow-read_full-2.new known.args.text.now
+        known.args.bytes.old known.loop-rest.rest.now known.read_full-rest.result.now known.loop-rest.bytes
+        known.borrow-read_full.new known.loop-rest.invariant known.read_full-rest.ensures.same
+        known.read_full-rest.ensures.extends known.read_full-rest.ensures.keeps in
+  rw (known.end-self, known.end-bytes)
+    (kept-end known.args.self.old known.borrow-read_full-2.new known.args.text.now known.args.bytes.old
+      known.read_full-rest.result.now known.borrow-read_full.new kept
+      (omega (known.len-2.ensures.value, known.if-len-eq0.is)))
+
+pub impl-Decoder-read-returns-in-Err {𝓁} : impl-Decoder-read-returns-in-Err-goal {𝓁}
+impl-Decoder-read-returns-in-Err known =
+  let kept = kept-full known.args.self.old known.loop-rest.self known.borrow-read_full-2.new known.args.text.now
+        known.args.bytes.old known.loop-rest.rest.now known.read_full-rest.result.now known.loop-rest.bytes
+        known.borrow-read_full.new known.loop-rest.invariant known.read_full-rest.ensures.same
+        known.read_full-rest.ensures.extends known.read_full-rest.ensures.keeps in
+  let read = subst (λ result. Reads_piece known.borrow-read_full-2.new (known.element-rest.value ∷ [])
+          known.borrow-read_full.new result known.borrow-take-2.new known.borrow-take.new)
+        known.in-Err.is known.take.ensures.value in
+  rw known.end-bytes
+    (kept-refused known.args.self.old known.borrow-read_full-2.new known.borrow-take-2.new known.args.text.now
+      known.args.bytes.old known.read_full-rest.result.now known.borrow-read_full.new known.borrow-take.new
+      known.element-rest.value known.in-Err.field-0 kept known.element-rest.is read)
+
+pub impl-Decoder-read-loop-rest-preserved {𝓁} : impl-Decoder-read-loop-rest-preserved-goal {𝓁}
+impl-Decoder-read-loop-rest-preserved known =
+  let kept = kept-full known.args.self.old known.loop-rest.self known.borrow-read_full-2.new known.args.text.now
+        known.args.bytes.old known.loop-rest.rest.now known.read_full-rest.result.now known.loop-rest.bytes
+        known.borrow-read_full.new known.loop-rest.invariant known.read_full-rest.ensures.same
+        known.read_full-rest.ensures.extends known.read_full-rest.ensures.keeps in
+  let read = subst (λ result. Reads_piece known.borrow-read_full-2.new (known.element-rest.value ∷ [])
+          known.borrow-read_full.new result known.borrow-take-2.new known.borrow-take.new)
+        known.in-Ok.is known.take.ensures.value in
+  kept-character known.args.self.old known.borrow-read_full-2.new known.borrow-take-2.new known.args.text.now
+    known.args.bytes.old known.read_full-rest.result.now known.split_at-rest.result.1.now
+    known.borrow-read_full.new known.borrow-take.new known.element-rest.value kept known.element-rest.is
+    known.split_at-rest.ensures.rest read
+
+pub impl-Decoder-take-returns-else-value {𝓁} : impl-Decoder-take-returns-else-value-goal {𝓁}
+impl-Decoder-take-returns-else-value known =
+  let it = known.fields_of-self in
+  let s = known.args.self.old in
+  let ch = known.args.character in
+  let has = known.invariant_of-self in
+  let counts : (s.rules.is_forgiving && is_space ch) ≡ false = grind_qf in
+  let open_end : s.is_closed ≡ false = grind_qf in
+  (grind (extends-itself known.args.bytes.old), λ more.
+    let none = refused-any it.rules (take it.count it.held) it.has_pad ch (counted it.rules more)
+          (grind (has.fits, known.ranges-fields_of-self.self-held-length))
+          (λ is. grind (has.pads_two is, known.ranges-fields_of-self.self-held-length))
+          (sym known.value-value.ensures.value ∙ known.in-None.is) (grind (known.if-character-eq61.is)) in
+    remaining-open s ch more known.requires open_end counts ∙ grind (none, it.is))
+
+pub impl-Decoder-take-returns {𝓁} : impl-Decoder-take-returns-goal {𝓁}
+impl-Decoder-take-returns known =
+  let it = known.fields_of-self in
+  let s = known.args.self.old in
+  let after = known.args.self.new in
+  let ch = known.args.character in
+  let v = known.in-Some.field-0 in
+  let has = known.invariant_of-self in
+  let is_v : value it.rules.url_safe ch ≡ Some v = sym known.value-value.ensures.value ∙ known.in-Some.is in
+  let counts : (s.rules.is_forgiving && is_space ch) ≡ false = grind_qf in
+  let open_end : s.is_closed ≡ false = grind_qf in
+  elim known.if-count-eq3.branch [
+    inl way ↦
+      let a = way.element-self-held.value in
+      let b = way.element-self-held-2.value in
+      let c = way.element-self-held-3.value in
+      let held = first-three it.held a b c way.element-self-held.is way.element-self-held-2.is
+            way.element-self-held-3.is in
+      rw way.read_three.ensures.value
+        (fills s after a b c v ch known.args.bytes.old known.requires open_end
+          (grind (held, it.is, way.if-count-eq3.is, known.if-has_pad.is))
+          (value-at it.held 0 a has.are_values way.element-self-held.is)
+          (value-at it.held 1 b has.are_values way.element-self-held-2.is)
+          (value-at it.held 2 c has.are_values way.element-self-held-3.is)
+          (grind (is_v, it.is)) grind_qf (grind (known.end-self, way.self-count-is, known.if-has_pad.is))
+          grind_qf (grind (known.requires, it.is, known.end-self)))
+  | inr way ↦
+      let joined = written_next it.held it.count v
+            (omega (known.ranges-fields_of-self.self-held-length, has.fits, way.if-count-eq3.is)) in
+      rw way.end-bytes
+        (holds s after ch known.args.bytes.old known.requires open_end counts grind_qf
+          (grind (joined, spelled-more it.rules.url_safe (take it.count it.held) v,
+              digit-value it.rules.url_safe ch v is_v, known.end-self, it.is, way.self-held-is, way.self-count-is,
+              known.if-has_pad.is))
+          grind_qf (grind (known.requires, it.is, known.end-self)))
+  ]
+
+pub impl-Decoder-take_pad-returns {𝓁} : impl-Decoder-take_pad-returns-goal {𝓁}
+impl-Decoder-take_pad-returns known =
+  let it = known.fields_of-self in
+  let s = known.args.self.old in
+  let after = known.args.self.new in
+  let has = known.invariant_of-self in
+  let a = known.element-self-held.value in
+  let b = known.element-self-held-2.value in
+  let c = known.element-self-held-3.value in
+  let small_a = value-at it.held 0 a has.are_values known.element-self-held.is in
+  let small_b = value-at it.held 1 b has.are_values known.element-self-held-2.is in
+  let small_c = value-at it.held 2 c has.are_values known.element-self-held-3.is in
+  let takes : s.rules.takes_padding ≡ true = grind_qf in
+  let either : (meaning : Option (List ℕ)) × Appends meaning known.args.bytes.old known.if-count-eq2-2.read known.args.bytes.new
+        × ((more : List ℕ) → bytes_of s.rules (s.held ++ (pad ∷ more)) ≡ cond (is_empty more) meaning None) =
+    elim known.if-count-eq2-2.branch [
+      inl way ↦
+        let held : s.held ≡ digit s.rules.url_safe a ∷ digit s.rules.url_safe b ∷ pad ∷ [] =
+              grind (first-two it.held a b known.element-self-held.is known.element-self-held-2.is, it.is,
+                way.if-count-eq2-2.is, known.not-then-count-eq2.branch) in
+        (one_byte s.rules (Some a) (Some b), grind (way.read_one-read.ensures.value, way.read-is, it.is), λ more.
+          ap (λ held. bytes_of s.rules (held ++ (pad ∷ more))) held ∙ ends-two s.rules a b more takes small_a small_b)
+    | inr way ↦
+        let three : it.count ≡ 3 = omega (known.if-count-lt2.is, has.fits, way.if-count-eq2-2.is) in
+        let held : s.held ≡ digit s.rules.url_safe a ∷ digit s.rules.url_safe b ∷ digit s.rules.url_safe c ∷ [] =
+              grind (first-three it.held a b c known.element-self-held.is known.element-self-held-2.is
+                  known.element-self-held-3.is, it.is, three, has.pads_two) in
+        (two_bytes s.rules (Some a) (Some b) (Some c), grind (way.read_two-read.ensures.value, way.read-is, it.is), λ more.
+          ap (λ held. bytes_of s.rules (held ++ (pad ∷ more))) held
+          ∙ ends-three s.rules a b c more takes small_a small_b small_c)
+    ] in
+  let (meaning, appends, closes) = either in
+  elim known.match-read.branch [
+    inl way ↦
+      let is = subst (λ read. Appends meaning known.args.bytes.old read known.args.bytes.new) way.in-Ok.is appends in
+      rw way.value-is
+        (ends s after meaning known.args.bytes.old known.args.bytes.new known.requires.0 known.requires.1 closes is
+          grind_qf (grind (known.end-self, way.self-is_closed-is)) (grind (known.requires.0, it.is, known.end-self)))
+  | inr way ↦
+      let is = subst (λ read. Appends meaning known.args.bytes.old read known.args.bytes.new) way.in-Err.is appends in
+      rw way.value-is
+        (grind (is.0, extends-itself known.args.bytes.old), fails s meaning known.requires.0 known.requires.1 closes is.1)
+  ]
+
+pub impl-Decoder-finish-returns {𝓁} : impl-Decoder-finish-returns-goal {𝓁}
+impl-Decoder-finish-returns known =
+  let it = known.fields_of-self in
+  let s = known.args.self in
+  let has = known.invariant_of-self in
+  let a = known.element-self-held.value in
+  let b = known.element-self-held-2.value in
+  let c = known.element-self-held-3.value in
+  let small_a = value-at it.held 0 a has.are_values known.element-self-held.is in
+  let small_b = value-at it.held 1 b has.are_values known.element-self-held-2.is in
+  let small_c = value-at it.held 2 c has.are_values known.element-self-held-3.is in
+  let works : s.has_failed ≡ false = grind (it.is, known.in-None.is) in
+  let open_end : s.is_closed ≡ false = grind (it.is, has.ends_empty, known.if-count-eq0.is) in
+  let optional : s.rules.needs_padding ≡ false = grind_qf in
+  elim known.if-count-eq2.branch [
+    inl way ↦
+      let held : s.held ≡ spelled s.rules.url_safe (a ∷ b ∷ []) false =
+            grind (first-two it.held a b known.element-self-held.is known.element-self-held-2.is, it.is,
+              way.if-count-eq2.is, known.if-has_pad.is) in
+      rw way.value-is
+        (finishes s (one_byte s.rules (Some a) (Some b)) way.read_one.result known.args.bytes.old known.args.bytes.new
+          (remaining-end s works open_end ∙ ap (bytes_of s.rules) held
+            ∙ left-two s.rules a b optional small_a small_b)
+          (grind (way.read_one.ensures.value, it.is)))
+  | inr way ↦
+      let three : it.count ≡ 3 =
+            omega (known.if-count-eq0.is, known.if-count-eq1.is, has.fits, way.if-count-eq2.is) in
+      let held : s.held ≡ spelled s.rules.url_safe (a ∷ b ∷ c ∷ []) false =
+            grind (first-three it.held a b c known.element-self-held.is known.element-self-held-2.is
+                known.element-self-held-3.is, it.is, three, known.if-has_pad.is) in
+      rw way.value-is
+        (finishes s (two_bytes s.rules (Some a) (Some b) (Some c)) way.read_two.result known.args.bytes.old
+          known.args.bytes.new
+          (remaining-end s works open_end ∙ ap (bytes_of s.rules) held
+            ∙ left-three s.rules a b c optional small_a small_b small_c)
+          (grind (way.read_two.ensures.value, it.is)))
+  ]
+
+pub decode_whole-returns-in-Err {𝓁} : decode_whole-returns-in-Err-goal {𝓁}
+decode_whole-returns-in-Err known =
+  let text = known.args.text.now in
+  let pushed = subst (λ result. Decodes_piece known.with_rules-decoder.result text known.with_capacity-bytes.result
+          result known.borrow-push-2.new known.borrow-push.new) known.in-Err.is known.push.ensures.value in
+  grind (pushed.1 [], known.with_rules-decoder.ensures.value, append-nil text)

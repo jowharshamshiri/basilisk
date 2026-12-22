@@ -1,0 +1,547 @@
+// Copyright 2026 The basilisk contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Bytes as base64 text and back (RFC 4648), whole or in pieces, and the forgiving decoding that web
+//! standards use. Each function is proved to compute the model of `specs/Base64.antt`, and `lemmas/`
+//! proves the round trips.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use std::error::Error;
+use std::fmt::{self, Display, Formatter};
+use std::marker::Model;
+
+#[cfg(test)]
+mod tests;
+
+/// An alphabet, and whether the text is padded with `=`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Encoding {
+    url_safe: bool,
+    padded: bool,
+}
+
+/// RFC 4648's base64: `+` and `/`, padded.
+pub const STANDARD: Encoding = Encoding { url_safe: false, padded: true };
+
+/// `+` and `/`, with no padding.
+pub const STANDARD_NO_PAD: Encoding = Encoding { url_safe: false, padded: false };
+
+/// RFC 4648's base64url: `-` and `_`, padded.
+pub const URL_SAFE: Encoding = Encoding { url_safe: true, padded: true };
+
+/// `-` and `_`, with no padding.
+pub const URL_SAFE_NO_PAD: Encoding = Encoding { url_safe: true, padded: false };
+
+/// Why a text is not base64. A position counts the text's bytes from 0, and a `Decoder`'s from the start of
+/// its first piece.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Base64Error {
+    /// The byte at `at` is not in the alphabet, or is a `=` where no padding can be, or follows the padding.
+    InvalidByte { at: usize },
+    /// The text ends after the first character of a group, which is too few for a byte.
+    InvalidLength,
+    /// Padding is missing or incomplete, or there although the encoding has none.
+    InvalidPadding,
+    /// The last character has bits set that no byte uses.
+    TrailingBits,
+}
+
+impl Display for Base64Error {
+    #[partial]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Base64Error::InvalidByte { at } => write!(f, "invalid base64 byte at position {at}"),
+            Base64Error::InvalidLength => f.write_str("base64 text ends inside a group"),
+            Base64Error::InvalidPadding => f.write_str("wrong base64 padding"),
+            Base64Error::TrailingBits => f.write_str("base64 text has unused bits set"),
+        }
+    }
+}
+
+impl Error for Base64Error {}
+
+impl Encoding {
+    /// `bytes` as text.
+    pub fn encode(self, bytes: &[u8]) -> String
+        ensures { result ≡ specs.encoded self bytes.now }
+    {
+        let mut text = String::new();
+        self.encode_into(bytes, &mut text);
+        text
+    }
+
+    /// Appends `bytes` as text to `text`.
+    pub fn encode_into(self, bytes: &[u8], text: &mut String)
+        ensures { text.new ≡ text.old ++ specs.encoded self bytes.now }
+    {
+        text.reserve(bytes.len() / 3 * 4 + 4);
+        let rest = write_groups(self, bytes, text);
+        write_last(self, rest, text);
+    }
+
+    /// The bytes that `text` stands for. Only the text that `encode` writes for them is accepted.
+    pub fn decode(self, text: &[u8]) -> Result<Vec<u8>, Base64Error>
+        ensures { specs.Decodes self text.now result }
+    {
+        decode_whole(strict(self), text)
+    }
+}
+
+/// The bytes that `text` stands for by the Infra Standard's "forgiving-base64 decode": in the standard
+/// alphabet, skipping ASCII whitespace, with padding or without, and dropping unused bits.
+pub fn decode_forgiving(text: &[u8]) -> Result<Vec<u8>, Base64Error>
+    ensures { specs.Forgives text.now result }
+{
+    decode_whole(FORGIVING, text)
+}
+
+/// Encodes bytes that arrive in pieces. The text is the same however they are split.
+#[derive(Drop)]
+pub struct Encoder {
+    encoding: Encoding,
+    /// The first `count` are the bytes whose group is not full.
+    held: [u8; 2],
+    count: usize,
+    ghost fits: { count ≤ 2 },
+}
+
+impl Model for Encoder {
+    ghost Value = { specs.Encoding_state };
+    ghost Encoder = { λ encoding held count. record { encoding = encoding; held = take count held; } };
+}
+
+impl Encoder {
+    pub fn new(encoding: Encoding) -> Encoder
+        ensures { result ≡ specs.started encoding }
+    {
+        Encoder { encoding, held: [0; 2], count: 0 }
+    }
+
+    /// Appends the text of the groups that `bytes` fills to `text`.
+    pub fn push(&mut self, bytes: &[u8], text: &mut String)
+        ensures { specs.Encodes_piece self.old bytes.now text.old self.new text.new }
+    {
+        let mut rest = bytes;
+        while rest.len() > 0 {
+            if self.count == 0 {
+                rest = write_groups(self.encoding, rest, text);
+                if rest.len() == 0 {
+                    return;
+                }
+            }
+            self.take(rest[0], text);
+            rest = rest.split_at(1).1;
+        }
+    }
+
+    /// Appends the text of the last group to `text`.
+    pub fn finish(self, text: &mut String)
+        ensures { text.new ≡ text.old ++ specs.encoded self.encoding self.held }
+    {
+        write_last(self.encoding, &self.held[..self.count], text);
+    }
+
+    fn take(&mut self, byte: u8, text: &mut String)
+        ensures { specs.Encodes_piece self.old [ byte ] text.old self.new text.new }
+    {
+        if self.count == 2 {
+            write_group(self.encoding, self.held[0], self.held[1], byte, text);
+            self.count = 0;
+        } else {
+            self.held[self.count] = byte;
+            self.count += 1;
+        }
+    }
+}
+
+/// Decodes text that arrives in pieces. The bytes, or that there are none, are the same however it is split.
+#[derive(Drop)]
+pub struct Decoder {
+    rules: Rules,
+    /// The first `count` are the values of the characters whose group is not full.
+    held: [u8; 3],
+    count: usize,
+    /// Whether the first of two `=` follows them.
+    has_pad: bool,
+    /// Whether padding has ended the text.
+    is_closed: bool,
+    failure: Option<Base64Error>,
+    /// How many characters were read.
+    at: usize,
+    ghost fits: { count ≤ 3 },
+    ghost are_values: { specs.AreValues held },
+    ghost pads_two: { has_pad ≡ true → count ≡ 2 },
+    ghost ends_empty: { is_closed ≡ true → count ≡ 0 },
+}
+
+impl Model for Decoder {
+    ghost Value = { specs.Decoding_state };
+    ghost Decoder = {
+        λ rules held count has_pad is_closed failure at. record {
+            rules = rules;
+            held = specs.spelled rules.url_safe (take count held) has_pad;
+            is_closed = is_closed;
+            has_failed = specs.is_some failure;
+        }
+    };
+}
+
+impl Decoder {
+    pub fn new(encoding: Encoding) -> Decoder
+        ensures { result ≡ specs.begun (specs.strict encoding) }
+    {
+        Decoder::with_rules(strict(encoding))
+    }
+
+    /// Appends the bytes of the groups that `text` fills to `bytes`. After an error, which leaves `bytes` as
+    /// it was, every later call gives that error again.
+    pub fn push(&mut self, text: &[u8], bytes: &mut Vec<u8>) -> Result<(), Base64Error>
+        ensures { specs.Decodes_piece self.old text.now bytes.old result self.new bytes.new }
+    {
+        if let Some(error) = self.failure {
+            return Err(error);
+        }
+        let start = bytes.len();
+        match self.read(text, bytes) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                bytes.truncate(start);
+                self.failure = Some(error);
+                Err(error)
+            }
+        }
+    }
+
+    /// Ends the text, and appends the bytes of its last group to `bytes`, which an error leaves as it was.
+    pub fn finish(self, bytes: &mut Vec<u8>) -> Result<(), Base64Error>
+        ensures { specs.Finishes self bytes.old result bytes.new }
+    {
+        if let Some(error) = self.failure {
+            return Err(error);
+        }
+        if self.count == 0 {
+            return Ok(());
+        }
+        if self.count == 1 {
+            return Err(Base64Error::InvalidLength);
+        }
+        if self.rules.needs_padding || self.has_pad {
+            return Err(Base64Error::InvalidPadding);
+        }
+        let [a, b, c] = self.held;
+        if self.count == 2 {
+            read_one(self.rules, a, b, bytes)
+        } else {
+            read_two(self.rules, a, b, c, bytes)
+        }
+    }
+
+    fn with_rules(rules: Rules) -> Decoder
+        ensures { result ≡ specs.begun rules }
+    {
+        Decoder { rules, held: [0; 3], count: 0, has_pad: false, is_closed: false, failure: None, at: 0 }
+    }
+
+    fn read(&mut self, text: &[u8], bytes: &mut Vec<u8>) -> Result<(), Base64Error>
+        requires { self.old.has_failed ≡ false }
+        ensures { specs.Reads_piece self.old text.now bytes.old result self.new bytes.new }
+    {
+        let mut rest = text;
+        while rest.len() > 0 {
+            rest = self.read_full(rest, bytes);
+            if rest.len() == 0 {
+                return Ok(());
+            }
+            match self.take(rest[0], bytes) {
+                Ok(()) => {}
+                Err(error) => return Err(error),
+            }
+            rest = rest.split_at(1).1;
+        }
+        Ok(())
+    }
+
+    /// Reads the full groups that `text` starts with, if no group is begun, and returns the rest.
+    fn read_full<'a>(&mut self, text: &'a [u8], bytes: &mut Vec<u8>) -> &'a [u8]
+        requires { self.old.has_failed ≡ false }
+        ensures same { self.new ≡ self.old }
+        ensures shorter { length result.now ≤ length text.now }
+        ensures extends { specs.Extends bytes.old bytes.new }
+        ensures keeps {
+            (more : List ℕ) →
+                specs.prepend bytes.new (specs.remaining self.old (result.now ++ more))
+                ≡ specs.prepend bytes.old (specs.remaining self.old (text.now ++ more))
+        }
+    {
+        if self.count != 0 || self.is_closed {
+            return text;
+        }
+        let rest = read_groups(self.rules, text, bytes);
+        self.at = self.at.saturating_add(text.len() - rest.len());
+        rest
+    }
+
+    /// Reads one character.
+    fn take(&mut self, character: u8, bytes: &mut Vec<u8>) -> Result<(), Base64Error>
+        requires { self.old.has_failed ≡ false }
+        ensures { specs.Reads_piece self.old [ character ] bytes.old result self.new bytes.new }
+    {
+        let at = self.at;
+        self.at = at.saturating_add(1);
+        if self.rules.is_forgiving && is_space(character) {
+            return Ok(());
+        }
+        if self.is_closed {
+            return Err(Base64Error::InvalidByte { at });
+        }
+        if character == b'=' {
+            return self.take_pad(at, bytes);
+        }
+        let Some(value) = value(self.rules.url_safe, character) else {
+            return Err(Base64Error::InvalidByte { at });
+        };
+        if self.has_pad {
+            return Err(Base64Error::InvalidByte { at });
+        }
+        if self.count == 3 {
+            let [a, b, c] = self.held;
+            read_three(a, b, c, value, bytes);
+            self.count = 0;
+        } else {
+            self.held[self.count] = value;
+            self.count += 1;
+        }
+        Ok(())
+    }
+
+    /// Reads a `=`, which was at `at`.
+    fn take_pad(&mut self, at: usize, bytes: &mut Vec<u8>) -> Result<(), Base64Error>
+        requires { self.old.has_failed ≡ false × self.old.is_closed ≡ false }
+        ensures { specs.Reads_piece self.old [ specs.pad ] bytes.old result self.new bytes.new }
+    {
+        if self.count < 2 {
+            return Err(Base64Error::InvalidByte { at });
+        }
+        if !self.rules.takes_padding {
+            return Err(Base64Error::InvalidPadding);
+        }
+        if self.count == 2 && !self.has_pad {
+            self.has_pad = true;
+            return Ok(());
+        }
+        let [a, b, c] = self.held;
+        let read = if self.count == 2 {
+            read_one(self.rules, a, b, bytes)
+        } else {
+            read_two(self.rules, a, b, c, bytes)
+        };
+        match read {
+            Ok(()) => {
+                self.count = 0;
+                self.has_pad = false;
+                self.is_closed = true;
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// How a text is read.
+#[derive(Clone, Copy)]
+struct Rules {
+    url_safe: bool,
+    /// Whether padding may end the text, and whether a last group that is not full needs it.
+    takes_padding: bool,
+    needs_padding: bool,
+    /// Whether whitespace is skipped and unused bits are dropped.
+    is_forgiving: bool,
+}
+
+const FORGIVING: Rules = Rules { url_safe: false, takes_padding: true, needs_padding: false, is_forgiving: true };
+
+fn strict(encoding: Encoding) -> Rules
+    ensures { result ≡ specs.strict encoding }
+{
+    Rules {
+        url_safe: encoding.url_safe,
+        takes_padding: encoding.padded,
+        needs_padding: encoding.padded,
+        is_forgiving: false,
+    }
+}
+
+fn decode_whole(rules: Rules, text: &[u8]) -> Result<Vec<u8>, Base64Error>
+    ensures { specs.Tells (specs.bytes_of rules (specs.counted rules text.now)) result }
+{
+    let mut decoder = Decoder::with_rules(rules);
+    let mut bytes = Vec::with_capacity(text.len() / 4 * 3 + 3);
+    match decoder.push(text, &mut bytes) {
+        Ok(()) => {}
+        Err(error) => return Err(error),
+    }
+    match decoder.finish(&mut bytes) {
+        Ok(()) => Ok(bytes),
+        Err(error) => Err(error),
+    }
+}
+
+/// The character of a value below 64.
+fn digit(url_safe: bool, value: u8) -> char
+    requires { value < 64 }
+    ensures { result ≡ specs.digit url_safe value }
+    ensures is_ascii { result < 128 }
+{
+    if value < 26 {
+        (b'A' + value) as char
+    } else if value < 52 {
+        (b'a' + (value - 26)) as char
+    } else if value < 62 {
+        (b'0' + (value - 52)) as char
+    } else if value == 62 {
+        if url_safe { '-' } else { '+' }
+    } else if url_safe {
+        '_'
+    } else {
+        '/'
+    }
+}
+
+/// The value of a character, or `None` if it is not in the alphabet.
+fn value(url_safe: bool, character: u8) -> Option<u8>
+    ensures { result ≡ specs.value url_safe character }
+    ensures small { (v : ℕ) → result ≡ Some v → v < 64 }
+{
+    if b'A' <= character && character <= b'Z' {
+        Some(character - b'A')
+    } else if b'a' <= character && character <= b'z' {
+        Some(character - b'a' + 26)
+    } else if b'0' <= character && character <= b'9' {
+        Some(character - b'0' + 52)
+    } else if character == (if url_safe { b'-' } else { b'+' }) {
+        Some(62)
+    } else if character == (if url_safe { b'_' } else { b'/' }) {
+        Some(63)
+    } else {
+        None
+    }
+}
+
+fn is_space(character: u8) -> bool
+    ensures { result ≡ specs.is_space character }
+{
+    character == b'\t' || character == b'\n' || character == 0x0c || character == b'\r' || character == b' '
+}
+
+fn write_group(encoding: Encoding, a: u8, b: u8, c: u8, text: &mut String)
+    ensures { text.new ≡ text.old ++ specs.group_text encoding a b c }
+{
+    text.push(digit(encoding.url_safe, a / 4));
+    text.push(digit(encoding.url_safe, a % 4 * 16 + b / 16));
+    text.push(digit(encoding.url_safe, b % 16 * 4 + c / 64));
+    text.push(digit(encoding.url_safe, c % 64));
+}
+
+/// Writes the text of each three bytes, and returns those left over.
+fn write_groups<'a>(encoding: Encoding, bytes: &'a [u8], text: &mut String) -> &'a [u8]
+    ensures few { length result.now < 3 }
+    ensures shorter { length result.now ≤ length bytes.now }
+    ensures keeps {
+        (more : List ℕ) →
+            text.new ++ specs.encoded encoding (result.now ++ more)
+            ≡ text.old ++ specs.encoded encoding (bytes.now ++ more)
+    }
+{
+    let mut rest = bytes;
+    while rest.len() >= 3 {
+        write_group(encoding, rest[0], rest[1], rest[2], text);
+        rest = rest.split_at(3).1;
+    }
+    rest
+}
+
+/// Writes the text of the bytes after the last full group.
+fn write_last(encoding: Encoding, rest: &[u8], text: &mut String)
+    requires { length rest.now < 3 }
+    ensures { text.new ≡ text.old ++ specs.encoded encoding rest.now }
+{
+    if rest.len() == 0 {
+        return;
+    }
+    let a = rest[0];
+    text.push(digit(encoding.url_safe, a / 4));
+    if rest.len() == 1 {
+        text.push(digit(encoding.url_safe, a % 4 * 16));
+        if encoding.padded {
+            text.push('=');
+            text.push('=');
+        }
+    } else {
+        let b = rest[1];
+        text.push(digit(encoding.url_safe, a % 4 * 16 + b / 16));
+        text.push(digit(encoding.url_safe, b % 16 * 4));
+        if encoding.padded {
+            text.push('=');
+        }
+    }
+}
+
+/// Reads the full groups that `text` starts with, up to one that has anything but characters of the alphabet,
+/// and returns the rest.
+fn read_groups<'a>(rules: Rules, text: &'a [u8], bytes: &mut Vec<u8>) -> &'a [u8]
+    ensures shorter { length result.now ≤ length text.now }
+    ensures extends { specs.Extends bytes.old bytes.new }
+    ensures keeps {
+        (more : List ℕ) →
+            specs.prepend bytes.new (specs.bytes_of rules (specs.counted rules (result.now ++ more)))
+            ≡ specs.prepend bytes.old (specs.bytes_of rules (specs.counted rules (text.now ++ more)))
+    }
+{
+    let mut rest = text;
+    while rest.len() >= 4 {
+        let Some(a) = value(rules.url_safe, rest[0]) else { return rest };
+        let Some(b) = value(rules.url_safe, rest[1]) else { return rest };
+        let Some(c) = value(rules.url_safe, rest[2]) else { return rest };
+        let Some(d) = value(rules.url_safe, rest[3]) else { return rest };
+        read_three(a, b, c, d, bytes);
+        rest = rest.split_at(4).1;
+    }
+    rest
+}
+
+/// Appends the byte of a last group of two values.
+fn read_one(rules: Rules, a: u8, b: u8, bytes: &mut Vec<u8>) -> Result<(), Base64Error>
+    requires { a < 64 × b < 64 }
+    ensures { specs.Appends (specs.one_byte rules (Some a) (Some b)) bytes.old result bytes.new }
+{
+    if !rules.is_forgiving && b % 16 != 0 {
+        return Err(Base64Error::TrailingBits);
+    }
+    bytes.push(a * 4 + b / 16);
+    Ok(())
+}
+
+/// Appends the bytes of a last group of three values.
+fn read_two(rules: Rules, a: u8, b: u8, c: u8, bytes: &mut Vec<u8>) -> Result<(), Base64Error>
+    requires { a < 64 × b < 64 × c < 64 }
+    ensures { specs.Appends (specs.two_bytes rules (Some a) (Some b) (Some c)) bytes.old result bytes.new }
+{
+    if !rules.is_forgiving && c % 4 != 0 {
+        return Err(Base64Error::TrailingBits);
+    }
+    bytes.push(a * 4 + b / 16);
+    bytes.push(b % 16 * 16 + c / 4);
+    Ok(())
+}
+
+/// Appends the bytes of a full group of values.
+fn read_three(a: u8, b: u8, c: u8, d: u8, bytes: &mut Vec<u8>)
+    requires { a < 64 × b < 64 × c < 64 × d < 64 }
+    ensures { bytes.new ≡ bytes.old ++ specs.group_bytes a b c d }
+{
+    bytes.push(a * 4 + b / 16);
+    bytes.push(b % 16 * 16 + c / 4);
+    bytes.push(c % 4 * 64 + d);
+}

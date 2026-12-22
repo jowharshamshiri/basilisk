@@ -1,0 +1,59 @@
+-- Copyright 2026 The basilisk contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.basilisk.crate.given use
+    impl-Decoder-read-given, impl-Encoder-push-given, read_groups-given, write_groups-given
+from Rattle.basilisk.specs.Base64 use bytes_of, encoded, prepend
+from Rattle.basilisk.specs.Pieces use Extends, counted, remaining
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, length, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+
+-- Each loop keeps the text, or the bytes, of all its input and whatever may follow it.
+
+abbrev pub write_groups {𝓁} : write_groups-given {𝓁, _}
+write_groups = record {
+  loop-rest = λ now.
+      (length now.rest.now ≤ length now.bytes.now)
+      × ((more : List ℕ) →
+          now.text.old ++ encoded now.encoding (now.rest.now ++ more)
+          ≡ now.args.text.old ++ encoded now.encoding (now.bytes.now ++ more));
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub impl-Encoder-push {𝓁} : impl-Encoder-push-given {𝓁, _}
+impl-Encoder-push = record {
+  loop-rest = λ now.
+      (now.self.old.encoding ≡ now.args.self.old.encoding)
+      × ((more : List ℕ) →
+          now.text.old ++ encoded now.args.self.old.encoding (now.self.old.held ++ (now.rest.now ++ more))
+          ≡ now.args.text.old
+              ++ encoded now.args.self.old.encoding (now.args.self.old.held ++ (now.bytes.now ++ more)));
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub read_groups {𝓁} : read_groups-given {𝓁, _}
+read_groups = record {
+  loop-rest = λ now.
+      (length now.rest.now ≤ length now.text.now)
+      × Extends now.args.bytes.old now.bytes.old
+      × ((more : List ℕ) →
+          prepend now.bytes.old (bytes_of now.rules (counted now.rules (now.rest.now ++ more)))
+          ≡ prepend now.args.bytes.old (bytes_of now.rules (counted now.rules (now.text.now ++ more))));
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub impl-Decoder-read {𝓁} : impl-Decoder-read-given {𝓁, _}
+impl-Decoder-read = record {
+  loop-rest = λ now.
+      (now.self.old.has_failed ≡ false)
+      × Extends now.args.bytes.old now.bytes.old
+      × ((more : List ℕ) →
+          prepend now.bytes.old (remaining now.self.old (now.rest.now ++ more))
+          ≡ prepend now.args.bytes.old (remaining now.args.self.old (now.text.now ++ more)));
+  loop-rest-measure = λ now. length now.rest;
+}

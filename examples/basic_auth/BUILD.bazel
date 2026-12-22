@@ -1,0 +1,18 @@
+# Copyright 2026 The basilisk contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_test")
+
+rattle_binary(
+    name = "basic_auth",
+    o3 = True,
+    deps = [
+        "@basilisk//:basilisk",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "basic_auth_test",
+    crate = ":basic_auth",
+)

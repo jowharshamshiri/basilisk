@@ -1,0 +1,395 @@
+-- Copyright 2026 The basilisk contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What one more character does to the bytes that a text stands for, by what a decoder holds.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, length, refl, take, true, ℕ, ⊤,
+    ◌&&◌, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.basilisk.specs.Base64 use
+    bytes_of, dense, digit, is_empty, is_space, one_byte, pad, prepend, three_bytes, two_bytes, value
+from Rattle.basilisk.specs.Lemmas.Roundtrip use digit-not_pad, value-digit
+from Rattle.basilisk.specs.Pieces use
+    Appends, AreValues, Decoding_state, Extends, Finishes, Reads_piece, counted, group_bytes,
+    remaining, spelled
+from Rattle.basilisk.types use Base64Error, Rules
+from native.List use get_elem?, take-length, take_left
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Characters.
+
+pub pad-no_value : (url_safe : Bool) → value url_safe pad ≡ None
+pad-no_value false = refl
+pad-no_value true = refl
+
+pub value-not_pad : (url_safe : Bool) (c v : ℕ) → value url_safe c ≡ Some v → eqb c pad ≡ false
+value-not_pad false c v is = grind
+value-not_pad true c v is = grind
+
+pub value-not_space : (url_safe : Bool) (c v : ℕ) → value url_safe c ≡ Some v → is_space c ≡ false
+value-not_space false c v is = grind
+value-not_space true c v is = grind
+
+pub dense-append : (x y : List ℕ) → dense (x ++ y) ≡ dense x ++ dense y
+dense-append [] _ = refl
+dense-append (c ∷ x) y = grind (dense-append x y)
+
+pub counted-skips : (r : Rules) (c : ℕ) (more : List ℕ) → r.is_forgiving ≡ true → is_space c ≡ true
+    → counted r (c ∷ more) ≡ counted r more
+counted-skips r c more forgives space = grind
+
+pub counted-takes : (r : Rules) (c : ℕ) (more : List ℕ) → (r.is_forgiving && is_space c) ≡ false
+    → counted r (c ∷ more) ≡ c ∷ counted r more
+counted-takes r c more counts = grind
+
+-- Bytes.
+
+pub prepend-twice : (x y : List ℕ) (rest : Option (List ℕ)) → prepend (x ++ y) rest ≡ prepend x (prepend y rest)
+prepend-twice x y None = refl
+prepend-twice x y (Some rest) = ap Some (append_assoc x y rest)
+
+pub prepend-none : (front : List ℕ) (rest : Option (List ℕ)) → rest ≡ None → prepend front rest ≡ None
+prepend-none front None _ = refl
+prepend-none front (Some _) is = absurd grind
+
+pub extends-itself : (bytes : List ℕ) → Extends bytes bytes
+extends-itself bytes = take-length bytes
+
+pub extends-more : (bytes more : List ℕ) → Extends bytes (bytes ++ more)
+extends-more bytes more = take_left bytes more
+
+pub extends-then : (x y z : List ℕ) → Extends x y → Extends y z → Extends x z
+extends-then [] _ _ _ _ = refl
+extends-then (_ ∷ _) [] _ first _ = absurd grind
+extends-then (a ∷ x) (b ∷ y) [] _ second = absurd grind
+extends-then (a ∷ x) (b ∷ y) (c ∷ z) first second = grind (extends-then x y z grind grind)
+
+pub nothing-prepended : (front : List ℕ) (rest : Option (List ℕ)) → prepend front rest ≡ None → rest ≡ None
+nothing-prepended front None _ = refl
+nothing-prepended front (Some _) is = absurd grind
+
+-- A character with no value leaves a group with no bytes.
+
+one-without_first : (r : Rules) (b : Option ℕ) → one_byte r None b ≡ None
+one-without_first r b = refl
+
+one-without_second : (r : Rules) (a : Option ℕ) → one_byte r a None ≡ None
+one-without_second r None = refl
+one-without_second r (Some _) = refl
+
+two-without_second : (r : Rules) (a c : Option ℕ) → two_bytes r a None c ≡ None
+two-without_second r None _ = refl
+two-without_second r (Some _) _ = refl
+
+two-without_third : (r : Rules) (a b : Option ℕ) → two_bytes r a b None ≡ None
+two-without_third r None _ = refl
+two-without_third r (Some _) None = refl
+two-without_third r (Some _) (Some _) = refl
+
+three-without_second : (a c d : Option ℕ) → three_bytes a None c d ≡ None
+three-without_second None _ _ = refl
+three-without_second (Some _) _ _ = refl
+
+three-without_third : (a b d : Option ℕ) → three_bytes a b None d ≡ None
+three-without_third None _ _ = refl
+three-without_third (Some _) None _ = refl
+three-without_third (Some _) (Some _) _ = refl
+
+three-without_fourth : (a b c : Option ℕ) → three_bytes a b c None ≡ None
+three-without_fourth None _ _ = refl
+three-without_fourth (Some _) None _ = refl
+three-without_fourth (Some _) (Some _) None = refl
+three-without_fourth (Some _) (Some _) (Some _) = refl
+
+ruleset withouts = (one-without_first, one-without_second, two-without_second, two-without_third,
+    three-without_second, three-without_third, three-without_fourth)
+
+pub refused-first : (r : Rules) (c : ℕ) (more : List ℕ) → value r.url_safe c ≡ None → bytes_of r (c ∷ more) ≡ None
+refused-first r c [] _ = refl
+refused-first r c (_ ∷ []) is = grind (withouts, is)
+refused-first r c (_ ∷ _ ∷ []) is = grind (withouts, is)
+refused-first r c (_ ∷ _ ∷ _ ∷ _) is = grind (withouts, is)
+
+pub refused-second : (r : Rules) (a c : ℕ) (more : List ℕ) → value r.url_safe c ≡ None
+    → bytes_of r (a ∷ c ∷ more) ≡ None
+refused-second r a c [] is = grind (withouts, is)
+refused-second r a c (_ ∷ []) is = grind (withouts, is)
+refused-second r a c (_ ∷ _ ∷ _) is = grind (withouts, is)
+
+pub refused-third : (r : Rules) (a b c : ℕ) (more : List ℕ) → value r.url_safe c ≡ None
+    → (r.takes_padding && eqb c pad) ≡ false → bytes_of r (a ∷ b ∷ c ∷ more) ≡ None
+refused-third r a b c [] is _ = grind (withouts, is)
+refused-third r a b c (_ ∷ _) is other = grind (withouts, is, other)
+
+pub refused-fourth : (r : Rules) (a b c d : ℕ) (more : List ℕ) → value r.url_safe d ≡ None
+    → (r.takes_padding && eqb d pad) ≡ false → bytes_of r (a ∷ b ∷ c ∷ d ∷ more) ≡ None
+refused-fourth r a b c d more is other = grind (withouts, is, other)
+
+-- A character that is not of the alphabet and no padding, whatever is held.
+pub refused : (r : Rules) (values : List ℕ) (c : ℕ) (more : List ℕ) → length values ≤ 3
+    → value r.url_safe c ≡ None → (r.takes_padding && eqb c pad) ≡ false
+    → bytes_of r (spelled r.url_safe values false ++ (c ∷ more)) ≡ None
+refused r [] c more _ is _ = refused-first r c more is
+refused r (a ∷ []) c more _ is _ = refused-second r (digit r.url_safe a) c more is
+refused r (a ∷ b ∷ []) c more _ is other = refused-third r (digit r.url_safe a) (digit r.url_safe b) c more is other
+refused r (a ∷ b ∷ d ∷ []) c more _ is other =
+  refused-fourth r (digit r.url_safe a) (digit r.url_safe b) (digit r.url_safe d) c more is other
+refused r (_ ∷ _ ∷ _ ∷ _ ∷ _) c more few _ _ = absurd omega
+
+-- The same, also after a first '='.
+pub refused-any : (r : Rules) (values : List ℕ) (has_pad : Bool) (c : ℕ) (more : List ℕ) → length values ≤ 3
+    → (has_pad ≡ true → length values ≡ 2) → value r.url_safe c ≡ None → eqb c pad ≡ false
+    → bytes_of r (spelled r.url_safe values has_pad ++ (c ∷ more)) ≡ None
+refused-any r values false c more few _ is other = refused r values c more few is grind
+refused-any r (a ∷ b ∷ []) true c more _ _ _ other =
+  grind (withouts, pad-no_value r.url_safe, other)
+refused-any r [] true c more _ two _ _ = absurd (omega (two refl))
+refused-any r (_ ∷ []) true c more _ two _ _ = absurd (omega (two refl))
+refused-any r (_ ∷ _ ∷ _ ∷ _) true c more _ two _ _ = absurd (omega (two refl))
+
+-- Padding after fewer than two characters.
+pub refused-pad : (r : Rules) (values : List ℕ) (more : List ℕ) → length values < 2
+    → bytes_of r (spelled r.url_safe values false ++ (pad ∷ more)) ≡ None
+refused-pad r [] more _ = refused-first r pad more (pad-no_value r.url_safe)
+refused-pad r (a ∷ []) more _ = refused-second r (digit r.url_safe a) pad more (pad-no_value r.url_safe)
+refused-pad r (_ ∷ _ ∷ _) more few = absurd omega
+
+-- Anything but a second '=' after a first.
+pub refused-after_pad : (r : Rules) (a b c : ℕ) (more : List ℕ) → eqb c pad ≡ false
+    → bytes_of r (a ∷ b ∷ pad ∷ c ∷ more) ≡ None
+refused-after_pad r a b c more other = grind (withouts, pad-no_value r.url_safe, other)
+
+-- A full group.
+pub full : (r : Rules) (a b c d w x y z : ℕ) (more : List ℕ)
+    → value r.url_safe a ≡ Some w → value r.url_safe b ≡ Some x → value r.url_safe c ≡ Some y
+    → value r.url_safe d ≡ Some z
+    → bytes_of r (a ∷ b ∷ c ∷ d ∷ more) ≡ prepend (group_bytes w x y z) (bytes_of r more)
+full r a b c d w x y z more is_a is_b is_c is_d =
+  grind (is_a, is_b, is_c, is_d, value-not_pad r.url_safe d z is_d)
+
+-- Padding that ends a group of two, and of three.
+pub ends-two : (r : Rules) (a b : ℕ) (more : List ℕ) → r.takes_padding ≡ true → a < 64 → b < 64
+    → bytes_of r (digit r.url_safe a ∷ digit r.url_safe b ∷ pad ∷ pad ∷ more)
+      ≡ cond (is_empty more) (one_byte r (Some a) (Some b)) None
+ends-two r a b [] takes small_a small_b = grind (value-digit r.url_safe a small_a, value-digit r.url_safe b small_b, takes)
+ends-two r a b (_ ∷ _) takes _ _ = grind (withouts, pad-no_value r.url_safe)
+
+pub ends-three : (r : Rules) (a b c : ℕ) (more : List ℕ) → r.takes_padding ≡ true → a < 64 → b < 64 → c < 64
+    → bytes_of r (digit r.url_safe a ∷ digit r.url_safe b ∷ digit r.url_safe c ∷ pad ∷ more)
+      ≡ cond (is_empty more) (two_bytes r (Some a) (Some b) (Some c)) None
+ends-three r a b c [] takes small_a small_b small_c =
+  grind (value-digit r.url_safe a small_a, value-digit r.url_safe b small_b, value-digit r.url_safe c small_c,
+      digit-not_pad r.url_safe c small_c, takes)
+ends-three r a b c (_ ∷ _) takes _ _ _ = grind (withouts, pad-no_value r.url_safe)
+
+-- What a decoder holds.
+
+pub spelled-more : (url_safe : Bool) (values : List ℕ) (v : ℕ)
+    → spelled url_safe (values ++ (v ∷ [])) false ≡ spelled url_safe values false ++ (digit url_safe v ∷ [])
+spelled-more _ [] v = refl
+spelled-more url_safe (x ∷ values) v = ap (λ rest. digit url_safe x ∷ rest) (spelled-more url_safe values v)
+
+pub spelled-pad : (url_safe : Bool) (values : List ℕ)
+    → spelled url_safe values true ≡ spelled url_safe values false ++ (pad ∷ [])
+spelled-pad _ [] = refl
+spelled-pad url_safe (x ∷ values) = ap (λ rest. digit url_safe x ∷ rest) (spelled-pad url_safe values)
+
+pub first-two : (held : List ℕ) (a b : ℕ) → get_elem? held 0 ≡ Some a → get_elem? held 1 ≡ Some b
+    → take 2 held ≡ a ∷ b ∷ []
+first-two [] a b is_a _ = absurd grind
+first-two (_ ∷ []) a b _ is_b = absurd grind
+first-two (x ∷ y ∷ _) a b is_a is_b = grind
+
+pub first-three : (held : List ℕ) (a b c : ℕ) → get_elem? held 0 ≡ Some a → get_elem? held 1 ≡ Some b
+    → get_elem? held 2 ≡ Some c → take 3 held ≡ a ∷ b ∷ c ∷ []
+first-three [] a b c is_a _ _ = absurd grind
+first-three (_ ∷ []) a b c _ is_b _ = absurd grind
+first-three (_ ∷ _ ∷ []) a b c _ _ is_c = absurd grind
+first-three (x ∷ y ∷ z ∷ _) a b c is_a is_b is_c = grind
+
+pub value-at : (held : List ℕ) (i v : ℕ) → AreValues held → get_elem? held i ≡ Some v → v < 64
+value-at [] i v _ is = absurd grind
+value-at (x ∷ _) zero v small is = grind (small.0)
+value-at (_ ∷ held) (suc i) v small is = value-at held i v small.1 is
+
+-- A full group at the start of a text.
+pub reads-group : (r : Rules) (text tail more : List ℕ) (a b c d w x y z : ℕ)
+    → get_elem? text 0 ≡ Some a → get_elem? text 1 ≡ Some b → get_elem? text 2 ≡ Some c → get_elem? text 3 ≡ Some d
+    → tail ≡ drop 4 text
+    → value r.url_safe a ≡ Some w → value r.url_safe b ≡ Some x → value r.url_safe c ≡ Some y
+    → value r.url_safe d ≡ Some z
+    → bytes_of r (counted r (text ++ more)) ≡ prepend (group_bytes w x y z) (bytes_of r (counted r (tail ++ more)))
+reads-group r [] _ _ a b c d w x y z at_a _ _ _ _ _ _ _ _ = absurd grind
+reads-group r (_ ∷ []) _ _ a b c d w x y z _ at_b _ _ _ _ _ _ _ = absurd grind
+reads-group r (_ ∷ _ ∷ []) _ _ a b c d w x y z _ _ at_c _ _ _ _ _ _ = absurd grind
+reads-group r (_ ∷ _ ∷ _ ∷ []) _ _ a b c d w x y z _ _ _ at_d _ _ _ _ _ = absurd grind
+reads-group r (p ∷ q ∷ s ∷ t ∷ rest) tail more a b c d w x y z at_a at_b at_c at_d is_tail is_a is_b is_c is_d =
+  let u = r.url_safe in
+  let same : p ∷ q ∷ s ∷ t ∷ rest ≡ a ∷ b ∷ c ∷ d ∷ tail = grind in
+  let last = counted-takes r d (tail ++ more) (grind (value-not_space u d z is_d)) in
+  let third = counted-takes r c (d ∷ tail ++ more) (grind (value-not_space u c y is_c)) in
+  let second = counted-takes r b (c ∷ d ∷ tail ++ more) (grind (value-not_space u b x is_b)) in
+  let first = counted-takes r a (b ∷ c ∷ d ∷ tail ++ more) (grind (value-not_space u a w is_a)) in
+  let group = full r a b c d w x y z (counted r (tail ++ more)) is_a is_b is_c is_d in
+  ap (λ it. bytes_of r (counted r (it ++ more))) same
+  ∙ ap (bytes_of r) (first ∙ ap (λ it. a ∷ it) (second ∙ ap (λ it. b ∷ it) (third ∙ ap (λ it. c ∷ it) last)))
+  ∙ group
+
+-- One character in a state.
+
+-- The bytes still to come, when the character counts and the text goes on.
+pub remaining-open : (s : Decoding_state) (c : ℕ) (more : List ℕ) → s.has_failed ≡ false → s.is_closed ≡ false
+    → (s.rules.is_forgiving && is_space c) ≡ false
+    → remaining s (c ∷ more) ≡ bytes_of s.rules (s.held ++ (c ∷ counted s.rules more))
+remaining-open s c more works open_end counts = grind (works, open_end, counted-takes s.rules c more counts)
+
+pub skips : (s : Decoding_state) (c : ℕ) (bytes : List ℕ) → s.has_failed ≡ false
+    → s.rules.is_forgiving ≡ true → is_space c ≡ true → Reads_piece s (c ∷ []) bytes (Ok tt) s bytes
+skips s c bytes works forgives space =
+  (works, extends-itself bytes, λ more. grind (counted-skips s.rules c more forgives space))
+
+pub refuses-closed : (s : Decoding_state) (c : ℕ) (more : List ℕ) → s.has_failed ≡ false → s.is_closed ≡ true
+    → (s.rules.is_forgiving && is_space c) ≡ false → remaining s (c ∷ more) ≡ None
+refuses-closed s c more works closed counts = grind (works, closed, counted-takes s.rules c more counts)
+
+-- The character joins what is held.
+pub holds : (s after : Decoding_state) (c : ℕ) (bytes : List ℕ) → s.has_failed ≡ false → s.is_closed ≡ false
+    → (s.rules.is_forgiving && is_space c) ≡ false
+    → after.rules ≡ s.rules → after.held ≡ s.held ++ (c ∷ []) → after.is_closed ≡ false → after.has_failed ≡ false
+    → Reads_piece s (c ∷ []) bytes (Ok tt) after bytes
+holds s after c bytes works open_end counts same joined still_open still_works =
+  (still_works, extends-itself bytes, λ more.
+    ap (prepend bytes) (grind (remaining-open s c more works open_end counts, same, joined, still_open, still_works,
+        append_assoc s.held (c ∷ []) (counted s.rules more))))
+
+-- The character fills a group.
+pub fills : (s after : Decoding_state) (a b c d ch : ℕ) (bytes : List ℕ) → s.has_failed ≡ false → s.is_closed ≡ false
+    → s.held ≡ spelled s.rules.url_safe (a ∷ b ∷ c ∷ []) false → a < 64 → b < 64 → c < 64
+    → value s.rules.url_safe ch ≡ Some d
+    → after.rules ≡ s.rules → after.held ≡ [] → after.is_closed ≡ false → after.has_failed ≡ false
+    → Reads_piece s (ch ∷ []) bytes (Ok tt) after (bytes ++ group_bytes a b c d)
+fills s after a b c d ch bytes works open_end held small_a small_b small_c is_d same empty still_open still_works =
+  let u = s.rules.url_safe in
+  (still_works, extends-more bytes (group_bytes a b c d), λ more.
+    let goes_on = remaining-open s ch more works open_end (grind (value-not_space u ch d is_d)) in
+    let group = full s.rules (digit u a) (digit u b) (digit u c) ch a b c d (counted s.rules more)
+          (value-digit u a small_a) (value-digit u b small_b) (value-digit u c small_c) is_d in
+    let twice = prepend-twice bytes (group_bytes a b c d) (bytes_of s.rules (counted s.rules more)) in
+    grind (goes_on, group, twice, held, same, empty, still_open, still_works))
+
+-- Padding ends the text, with the bytes of its last group.
+pub ends : (s after : Decoding_state) (meaning : Option (List ℕ)) (bytes bytes_after : List ℕ)
+    → s.has_failed ≡ false → s.is_closed ≡ false
+    → ((more : List ℕ) → bytes_of s.rules (s.held ++ (pad ∷ more)) ≡ cond (is_empty more) meaning None)
+    → prepend bytes meaning ≡ Some bytes_after
+    → after.rules ≡ s.rules → after.is_closed ≡ true → after.has_failed ≡ false
+    → Reads_piece s (pad ∷ []) bytes (Ok tt) after bytes_after
+ends s after None bytes bytes_after _ _ _ is _ _ _ = absurd grind
+ends s after (Some last) bytes bytes_after works open_end closes is same closed still_works =
+  (still_works, grind (extends-more bytes last, is), λ more.
+    go more (counted s.rules more) refl)
+  where
+    go : (more rest : List ℕ) → counted s.rules more ≡ rest
+        → prepend bytes_after (remaining after more) ≡ prepend bytes (remaining s (pad ∷ more))
+    go more [] none = grind (remaining-open s pad more works open_end grind, closes [], none, is, same, closed,
+        still_works, append-nil bytes_after)
+    go more (x ∷ rest) some = grind (remaining-open s pad more works open_end grind, closes (x ∷ rest), some, same,
+        closed, still_works)
+
+-- Padding that ends a group with no bytes.
+pub fails : (s : Decoding_state) (meaning : Option (List ℕ)) → s.has_failed ≡ false → s.is_closed ≡ false
+    → ((more : List ℕ) → bytes_of s.rules (s.held ++ (pad ∷ more)) ≡ cond (is_empty more) meaning None)
+    → meaning ≡ None → (more : List ℕ) → remaining s (pad ∷ more) ≡ None
+fails s meaning works open_end closes is more =
+  grind (remaining-open s pad more works open_end grind, closes (counted s.rules more), is)
+
+-- What the loop keeps: the bytes so far, before those of the rest, are those of the whole text.
+abbrev pub Kept : Decoding_state → List ℕ → List ℕ → Decoding_state → List ℕ → List ℕ → Type 0
+Kept begin text bytes s rest so_far =
+  (s.has_failed ≡ false) × Extends bytes so_far
+  × ((more : List ℕ) → prepend so_far (remaining s (rest ++ more)) ≡ prepend bytes (remaining begin (text ++ more)))
+
+pub kept-full : (begin s after : Decoding_state) (text bytes rest rest_after so_far so_far_after : List ℕ)
+    → Kept begin text bytes s rest so_far → after ≡ s → Extends so_far so_far_after
+    → ((more : List ℕ) →
+        prepend so_far_after (remaining s (rest_after ++ more)) ≡ prepend so_far (remaining s (rest ++ more)))
+    → Kept begin text bytes after rest_after so_far_after
+kept-full begin s after text bytes rest rest_after so_far so_far_after kept same longer keeps =
+  subst (λ it. Kept begin text bytes it rest_after so_far_after) (sym same)
+    (kept.0, extends-then bytes so_far so_far_after kept.1 longer, λ more. keeps more ∙ kept.2 more)
+
+first-of : (rest : List ℕ) (c : ℕ) → get_elem? rest 0 ≡ Some c → rest ≡ c ∷ drop 1 rest
+first-of [] c is = absurd grind
+first-of (_ ∷ _) c is = grind
+
+pub kept-character : (begin s after : Decoding_state) (text bytes rest tail so_far so_far_after : List ℕ) (c : ℕ)
+    → Kept begin text bytes s rest so_far → get_elem? rest 0 ≡ Some c → tail ≡ drop 1 rest
+    → Reads_piece s (c ∷ []) so_far (Ok tt) after so_far_after
+    → Kept begin text bytes after tail so_far_after
+kept-character begin s after text bytes rest tail so_far so_far_after c kept first is_tail read =
+  (read.0, extends-then bytes so_far so_far_after kept.1 read.1, λ more.
+    let split : c ∷ (tail ++ more) ≡ rest ++ more = grind (first-of rest c first, is_tail) in
+    read.2 (tail ++ more) ∙ ap (λ it. prepend so_far (remaining s it)) split ∙ kept.2 more)
+
+pub kept-refused : (begin s after : Decoding_state) (text bytes rest so_far so_far_after : List ℕ) (c : ℕ)
+    (error : Base64Error)
+    → Kept begin text bytes s rest so_far → get_elem? rest 0 ≡ Some c
+    → Reads_piece s (c ∷ []) so_far (Err error) after so_far_after
+    → Reads_piece begin text bytes (Err error) after so_far_after
+kept-refused begin s after text bytes rest so_far so_far_after c error kept first read =
+  (extends-then bytes so_far so_far_after kept.1 read.0, λ more.
+    let split : c ∷ (drop 1 rest ++ more) ≡ rest ++ more = grind (first-of rest c first) in
+    nothing-prepended bytes (remaining begin (text ++ more))
+      (sym (kept.2 more) ∙ prepend-none so_far (remaining s (rest ++ more))
+          (sym (ap (remaining s) split) ∙ read.1 (drop 1 rest ++ more))))
+
+pub kept-end : (begin s : Decoding_state) (text bytes rest so_far : List ℕ)
+    → Kept begin text bytes s rest so_far → length rest ≡ 0 → Reads_piece begin text bytes (Ok tt) s so_far
+kept-end begin s text bytes [] so_far kept _ = kept
+kept-end begin s text bytes (_ ∷ _) so_far _ is = absurd omega
+
+-- The end of the text.
+
+pub finishes : (s : Decoding_state) (meaning : Option (List ℕ)) (result : Result ⊤ Base64Error)
+    (bytes bytes_after : List ℕ)
+    → remaining s [] ≡ meaning → Appends meaning bytes result bytes_after → Finishes s bytes result bytes_after
+finishes s meaning (Ok _) bytes bytes_after is appends = ap (prepend bytes) is ∙ appends
+finishes s meaning (Err _) bytes bytes_after is appends = (appends.0, is ∙ appends.1)
+
+pub remaining-end : (s : Decoding_state) → s.has_failed ≡ false → s.is_closed ≡ false
+    → remaining s [] ≡ bytes_of s.rules s.held
+remaining-end s works open_end = grind (works, open_end, append-nil s.held)
+
+pub left-one : (r : Rules) (values : List ℕ) → length values ≡ 1
+    → bytes_of r (spelled r.url_safe values false) ≡ None
+left-one r [] is = absurd omega
+left-one r (_ ∷ []) _ = refl
+left-one r (_ ∷ _ ∷ _) is = absurd omega
+
+pub left-unpadded : (r : Rules) (values : List ℕ) → 2 ≤ length values → length values ≤ 3 → r.needs_padding ≡ true
+    → bytes_of r (spelled r.url_safe values false) ≡ None
+left-unpadded r [] some _ _ = absurd omega
+left-unpadded r (_ ∷ []) some _ _ = absurd omega
+left-unpadded r (_ ∷ _ ∷ []) _ _ needs = grind (needs)
+left-unpadded r (_ ∷ _ ∷ _ ∷ []) _ _ needs = grind (needs)
+left-unpadded r (_ ∷ _ ∷ _ ∷ _ ∷ _) _ few _ = absurd omega
+
+pub left-half_padded : (r : Rules) (values : List ℕ) → length values ≡ 2
+    → bytes_of r (spelled r.url_safe values true) ≡ None
+left-half_padded r [] is = absurd omega
+left-half_padded r (_ ∷ []) is = absurd omega
+left-half_padded r (_ ∷ _ ∷ []) _ = grind (withouts, pad-no_value r.url_safe)
+left-half_padded r (_ ∷ _ ∷ _ ∷ _) is = absurd omega
+
+pub left-two : (r : Rules) (a b : ℕ) → r.needs_padding ≡ false → a < 64 → b < 64
+    → bytes_of r (spelled r.url_safe (a ∷ b ∷ []) false) ≡ one_byte r (Some a) (Some b)
+left-two r a b optional small_a small_b =
+  grind (optional, value-digit r.url_safe a small_a, value-digit r.url_safe b small_b)
+
+pub left-three : (r : Rules) (a b c : ℕ) → r.needs_padding ≡ false → a < 64 → b < 64 → c < 64
+    → bytes_of r (spelled r.url_safe (a ∷ b ∷ c ∷ []) false) ≡ two_bytes r (Some a) (Some b) (Some c)
+left-three r a b c optional small_a small_b small_c =
+  grind (optional, value-digit r.url_safe a small_a, value-digit r.url_safe b small_b,
+      value-digit r.url_safe c small_c)

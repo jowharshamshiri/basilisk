@@ -1,0 +1,205 @@
+// Copyright 2026 The basilisk contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The examples of RFC 4648, each error, and coding in pieces.
+
+use crate::{
+    decode_forgiving, Base64Error, Decoder, Encoder, Encoding, STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD,
+};
+
+#[partial]
+fn check(encoding: Encoding, bytes: &[u8], text: &str) {
+    assert!(encoding.encode(bytes).as_bytes() == text.as_bytes());
+    assert!(encoding.decode(text.as_bytes()).unwrap().as_slice() == bytes);
+}
+
+/// RFC 4648, section 10.
+#[test]
+#[partial]
+fn encodes_and_decodes_the_rfcs_vectors() {
+    check(STANDARD, b"", "");
+    check(STANDARD, b"f", "Zg==");
+    check(STANDARD, b"fo", "Zm8=");
+    check(STANDARD, b"foo", "Zm9v");
+    check(STANDARD, b"foob", "Zm9vYg==");
+    check(STANDARD, b"fooba", "Zm9vYmE=");
+    check(STANDARD, b"foobar", "Zm9vYmFy");
+}
+
+/// RFC 4648, section 9.
+#[test]
+#[partial]
+fn encodes_and_decodes_the_rfcs_illustrations() {
+    check(STANDARD, &[0x14, 0xfb, 0x9c, 0x03, 0xd9, 0x7e], "FPucA9l+");
+    check(STANDARD, &[0x14, 0xfb, 0x9c, 0x03, 0xd9], "FPucA9k=");
+    check(STANDARD, &[0x14, 0xfb, 0x9c, 0x03], "FPucAw==");
+}
+
+/// Every value, in order: the alphabets of RFC 4648, tables 1 and 2.
+#[test]
+#[partial]
+fn has_the_rfcs_alphabets() {
+    let bytes = [
+        0x00, 0x10, 0x83, 0x10, 0x51, 0x87, 0x20, 0x92, 0x8b, 0x30, 0xd3, 0x8f, 0x41, 0x14, 0x93, 0x51, 0x55, 0x97,
+        0x61, 0x96, 0x9b, 0x71, 0xd7, 0x9f, 0x82, 0x18, 0xa3, 0x92, 0x59, 0xa7, 0xa2, 0x9a, 0xab, 0xb2, 0xdb, 0xaf,
+        0xc3, 0x1c, 0xb3, 0xd3, 0x5d, 0xb7, 0xe3, 0x9e, 0xbb, 0xf3, 0xdf, 0xbf,
+    ];
+    let standard = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let url_safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    check(STANDARD, &bytes, standard);
+    check(STANDARD_NO_PAD, &bytes, standard);
+    check(URL_SAFE, &bytes, url_safe);
+    check(URL_SAFE_NO_PAD, &bytes, url_safe);
+}
+
+#[test]
+#[partial]
+fn pads_or_does_not() {
+    check(STANDARD_NO_PAD, b"f", "Zg");
+    check(STANDARD_NO_PAD, b"fo", "Zm8");
+    check(URL_SAFE, &[0xff], "_w==");
+    check(URL_SAFE, &[0xff, 0xef], "_-8=");
+    check(URL_SAFE_NO_PAD, &[0xff], "_w");
+    check(URL_SAFE_NO_PAD, &[0xff, 0xef], "_-8");
+}
+
+#[test]
+#[partial]
+fn appends_to_a_text() {
+    let mut value = String::from("Basic ");
+    STANDARD.encode_into(b"Aladdin:open sesame", &mut value);
+    assert!(value.as_bytes() == b"Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==");
+}
+
+#[partial]
+fn refuses(encoding: Encoding, text: &[u8], error: Base64Error) {
+    assert!(encoding.decode(text) == Err(error));
+}
+
+#[test]
+#[partial]
+fn refuses_a_byte_outside_the_alphabet() {
+    refuses(STANDARD, b"Zm9v!mFy", Base64Error::InvalidByte { at: 4 });
+    refuses(STANDARD, b"Zm9vYmF\xff", Base64Error::InvalidByte { at: 7 });
+    refuses(STANDARD, b"Zm9v\nYmFy", Base64Error::InvalidByte { at: 4 });
+    refuses(STANDARD, b"_w==", Base64Error::InvalidByte { at: 0 });
+    refuses(URL_SAFE, b"/w==", Base64Error::InvalidByte { at: 0 });
+    refuses(URL_SAFE_NO_PAD, b"Z+", Base64Error::InvalidByte { at: 1 });
+}
+
+#[test]
+#[partial]
+fn refuses_padding_in_the_wrong_place() {
+    refuses(STANDARD, b"=", Base64Error::InvalidByte { at: 0 });
+    refuses(STANDARD, b"Z===", Base64Error::InvalidByte { at: 1 });
+    refuses(STANDARD, b"Zm9v====", Base64Error::InvalidByte { at: 4 });
+    refuses(STANDARD, b"Zg=v", Base64Error::InvalidByte { at: 3 });
+    refuses(STANDARD, b"Zg==Zg==", Base64Error::InvalidByte { at: 4 });
+    refuses(STANDARD, b"Zm8==", Base64Error::InvalidByte { at: 4 });
+}
+
+#[test]
+#[partial]
+fn refuses_a_text_that_ends_inside_a_group() {
+    refuses(STANDARD, b"Z", Base64Error::InvalidLength);
+    refuses(STANDARD, b"Zm9vY", Base64Error::InvalidLength);
+    refuses(STANDARD_NO_PAD, b"Zm9vY", Base64Error::InvalidLength);
+}
+
+#[test]
+#[partial]
+fn refuses_missing_and_unwanted_padding() {
+    refuses(STANDARD, b"Zg", Base64Error::InvalidPadding);
+    refuses(STANDARD, b"Zg=", Base64Error::InvalidPadding);
+    refuses(STANDARD, b"Zm8", Base64Error::InvalidPadding);
+    refuses(STANDARD_NO_PAD, b"Zg==", Base64Error::InvalidPadding);
+    refuses(URL_SAFE_NO_PAD, b"Zm8=", Base64Error::InvalidPadding);
+}
+
+/// Each unused bit on its own: four after one byte, and two after two.
+#[test]
+#[partial]
+fn refuses_unused_bits() {
+    refuses(STANDARD, b"Zh==", Base64Error::TrailingBits);
+    refuses(STANDARD, b"Zi==", Base64Error::TrailingBits);
+    refuses(STANDARD, b"Zk==", Base64Error::TrailingBits);
+    refuses(STANDARD, b"Zo==", Base64Error::TrailingBits);
+    refuses(STANDARD, b"Zm9=", Base64Error::TrailingBits);
+    refuses(STANDARD, b"Zm+=", Base64Error::TrailingBits);
+    refuses(STANDARD_NO_PAD, b"Zh", Base64Error::TrailingBits);
+    refuses(STANDARD_NO_PAD, b"Zm9", Base64Error::TrailingBits);
+}
+
+#[test]
+#[partial]
+fn forgives_whitespace_padding_and_unused_bits() {
+    assert!(decode_forgiving(b" Z m\t9\nv\x0cY\rg = = ").unwrap().as_slice() == b"foob");
+    assert!(decode_forgiving(b"Zg").unwrap().as_slice() == b"f");
+    assert!(decode_forgiving(b"Zm8").unwrap().as_slice() == b"fo");
+    assert!(decode_forgiving(b"Zh==").unwrap().as_slice() == b"f");
+    assert!(decode_forgiving(b" \n").unwrap().as_slice() == b"");
+}
+
+#[test]
+#[partial]
+fn forgives_nothing_else() {
+    assert!(decode_forgiving(b"Z") == Err(Base64Error::InvalidLength));
+    assert!(decode_forgiving(b"Zg=") == Err(Base64Error::InvalidPadding));
+    assert!(decode_forgiving(b"Zm9v=") == Err(Base64Error::InvalidByte { at: 4 }));
+    assert!(decode_forgiving(b"Z g = = =") == Err(Base64Error::InvalidByte { at: 8 }));
+    assert!(decode_forgiving(b"_w==") == Err(Base64Error::InvalidByte { at: 0 }));
+    assert!(decode_forgiving(b"Zm\x0b9v") == Err(Base64Error::InvalidByte { at: 2 }));
+}
+
+/// Every way to cut a text of two groups in three.
+#[test]
+#[partial]
+fn pieces_give_what_the_whole_gives() {
+    let bytes = b"foob";
+    let text = b"Zm9vYg==";
+    for i in 0..bytes.len() + 1 {
+        for j in i..bytes.len() + 1 {
+            let mut encoder = Encoder::new(STANDARD);
+            let mut out = String::new();
+            encoder.push(&bytes[..i], &mut out);
+            encoder.push(&bytes[i..j], &mut out);
+            encoder.push(&bytes[j..], &mut out);
+            encoder.finish(&mut out);
+            assert!(out.as_bytes() == text);
+        }
+    }
+    for i in 0..text.len() + 1 {
+        for j in i..text.len() + 1 {
+            let mut decoder = Decoder::new(STANDARD);
+            let mut out = Vec::new();
+            assert!(decoder.push(&text[..i], &mut out) == Ok(()));
+            assert!(decoder.push(&text[i..j], &mut out) == Ok(()));
+            assert!(decoder.push(&text[j..], &mut out) == Ok(()));
+            assert!(decoder.finish(&mut out) == Ok(()));
+            assert!(out.as_slice() == bytes);
+        }
+    }
+}
+
+#[test]
+#[partial]
+fn a_decoder_keeps_its_error_and_takes_back_the_pieces_bytes() {
+    let mut decoder = Decoder::new(STANDARD);
+    let mut out = Vec::new();
+    assert!(decoder.push(b"Zm9vY", &mut out) == Ok(()));
+    assert!(decoder.push(b"mFy?m9v", &mut out) == Err(Base64Error::InvalidByte { at: 8 }));
+    assert!(out.as_slice() == b"foo");
+    assert!(decoder.push(b"Zm9v", &mut out) == Err(Base64Error::InvalidByte { at: 8 }));
+    assert!(decoder.finish(&mut out) == Err(Base64Error::InvalidByte { at: 8 }));
+    assert!(out.as_slice() == b"foo");
+}
+
+#[test]
+#[partial]
+fn errors_say_what_is_wrong() {
+    assert!(format!("{}", Base64Error::InvalidByte { at: 7 }).as_bytes() == b"invalid base64 byte at position 7");
+    assert!(format!("{}", Base64Error::InvalidLength).as_bytes() == b"base64 text ends inside a group");
+    assert!(format!("{}", Base64Error::InvalidPadding).as_bytes() == b"wrong base64 padding");
+    assert!(format!("{}", Base64Error::TrailingBits).as_bytes() == b"base64 text has unused bits set");
+    assert!(format!("{:?}", Base64Error::InvalidLength).as_bytes() == b"InvalidLength");
+}

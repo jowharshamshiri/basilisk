@@ -1,0 +1,16 @@
+# Copyright 2026 The basilisk contributors
+# SPDX-License-Identifier: Apache-2.0
+
+module(
+    name = "basic_auth",
+    version = "0.1.0",
+)
+
+# tools/bazel.sh says where the SDK's Rattle is.
+bazel_dep(name = "rattle", version = "0.1.0")
+
+bazel_dep(name = "basilisk", version = "0.1.0")
+local_path_override(
+    module_name = "basilisk",
+    path = "../../basilisk",
+)

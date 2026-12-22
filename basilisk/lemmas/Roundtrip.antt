@@ -1,0 +1,153 @@
+-- Copyright 2026 The basilisk contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The round trips. Decoding the text that `encoded` gives for bytes gives back those bytes, and encoding the
+-- bytes that a strict decoding gives for a text gives back that text: each value has one spelling.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, length, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.basilisk.specs.Base64 use
+    AreBytes, bytes_of, decoded, digit, encoded, join, one_byte, pad, prepend, strict, three_bytes, two_bytes,
+    value
+from Rattle.basilisk.types use Encoding, Rules
+from std.Path use ap, sym, ◌∙◌
+
+pub value-digit : (url_safe : Bool) (v : ℕ) → v < 64 → value url_safe (digit url_safe v) ≡ Some v
+value-digit false v below = grind
+value-digit true v below = grind
+
+pub digit-value :
+    (url_safe : Bool) (c v : ℕ) → value url_safe c ≡ Some v → (digit url_safe v ≡ c) × (v < 64)
+digit-value false c v is = (grind, grind)
+digit-value true c v is = (grind, grind)
+
+pub digit-not_pad : (url_safe : Bool) (v : ℕ) → v < 64 → eqb (digit url_safe v) pad ≡ false
+digit-not_pad false v below = grind
+digit-not_pad true v below = grind
+
+-- The bytes of a group's digits.
+pub bytes-of-digits : (a b c : ℕ) → a < 256 → b < 256 → c < 256
+    → ((a / 4) * 4 + (a % 4 * 16 + b / 16) / 16 ≡ a)
+      × ((a % 4 * 16 + b / 16) % 16 * 16 + (b % 16 * 4 + c / 64) / 4 ≡ b)
+      × ((b % 16 * 4 + c / 64) % 4 * 64 + c % 64 ≡ c)
+bytes-of-digits a b c small_a small_b small_c = (omega, omega, omega)
+
+-- The digits of a group's bytes.
+pub digits-of-bytes : (a b c d : ℕ) → a < 64 → b < 64 → c < 64 → d < 64
+    → ((a * 4 + b / 16) / 4 ≡ a)
+      × ((a * 4 + b / 16) % 4 * 16 + (b % 16 * 16 + c / 4) / 16 ≡ b)
+      × ((b % 16 * 16 + c / 4) % 16 * 4 + (c % 4 * 64 + d) / 64 ≡ c)
+      × ((c % 4 * 64 + d) % 64 ≡ d)
+digits-of-bytes a b c d small_a small_b small_c small_d = (omega, omega, omega, omega)
+
+pub decoded-encoded : (e : Encoding) (bytes : List ℕ) → AreBytes bytes → decoded e (encoded e bytes) ≡ Some bytes
+decoded-encoded e [] _ = refl
+decoded-encoded e (a ∷ []) fits =
+  let first = value-digit e.url_safe (a / 4) (omega fits.0) in
+  let second = value-digit e.url_safe (a % 4 * 16) omega in
+  grind (first, second, bytes-of-digits a 0 0 fits.0 omega omega)
+decoded-encoded e (a ∷ b ∷ []) fits =
+  let first = value-digit e.url_safe (a / 4) (omega fits.0) in
+  let second = value-digit e.url_safe (a % 4 * 16 + b / 16) (omega fits.1.0) in
+  let third = value-digit e.url_safe (b % 16 * 4) omega in
+  grind (first, second, third, digit-not_pad e.url_safe (b % 16 * 4) omega,
+      bytes-of-digits a b 0 fits.0 fits.1.0 omega)
+decoded-encoded e (a ∷ b ∷ c ∷ rest) fits =
+  let first = value-digit e.url_safe (a / 4) (omega fits.0) in
+  let second = value-digit e.url_safe (a % 4 * 16 + b / 16) (omega fits.1.0) in
+  let third = value-digit e.url_safe (b % 16 * 4 + c / 64) (omega fits.1.1.0) in
+  let fourth = value-digit e.url_safe (c % 64) omega in
+  grind (first, second, third, fourth, digit-not_pad e.url_safe (c % 64) omega,
+      bytes-of-digits a b c fits.0 fits.1.0 fits.1.1.0, decoded-encoded e rest fits.1.1.1)
+
+-- What a text's bytes come from.
+some-join : (front rest : Option (List ℕ)) (bytes : List ℕ) → join front rest ≡ Some bytes
+    → (x : List ℕ) × (y : List ℕ) × (front ≡ Some x) × (rest ≡ Some y) × (x ++ y ≡ bytes)
+some-join None _ bytes is = absurd grind
+some-join (Some x) None bytes is = absurd grind
+some-join (Some x) (Some y) bytes is = (x, y, refl, refl, grind)
+
+some-three : (a b c d : Option ℕ) (bytes : List ℕ) → three_bytes a b c d ≡ Some bytes
+    → (w : ℕ) × (x : ℕ) × (y : ℕ) × (z : ℕ)
+      × (a ≡ Some w) × (b ≡ Some x) × (c ≡ Some y) × (d ≡ Some z)
+      × ((w * 4 + x / 16) ∷ (x % 16 * 16 + y / 4) ∷ (y % 4 * 64 + z) ∷ [] ≡ bytes)
+some-three None _ _ _ bytes is = absurd grind
+some-three (Some _) None _ _ bytes is = absurd grind
+some-three (Some _) (Some _) None _ bytes is = absurd grind
+some-three (Some _) (Some _) (Some _) None bytes is = absurd grind
+some-three (Some w) (Some x) (Some y) (Some z) bytes is = (w, x, y, z, refl, refl, refl, refl, grind)
+
+some-one : (r : Rules) (a b : Option ℕ) (bytes : List ℕ) → r.is_forgiving ≡ false → one_byte r a b ≡ Some bytes
+    → (w : ℕ) × (x : ℕ) × (a ≡ Some w) × (b ≡ Some x) × (x % 16 ≡ 0) × ((w * 4 + x / 16) ∷ [] ≡ bytes)
+some-one r None _ bytes _ is = absurd grind
+some-one r (Some _) None bytes _ is = absurd grind
+some-one r (Some w) (Some x) bytes strictly is = (w, x, refl, refl, grind, grind)
+
+some-two : (r : Rules) (a b c : Option ℕ) (bytes : List ℕ) → r.is_forgiving ≡ false → two_bytes r a b c ≡ Some bytes
+    → (w : ℕ) × (x : ℕ) × (y : ℕ) × (a ≡ Some w) × (b ≡ Some x) × (c ≡ Some y) × (y % 4 ≡ 0)
+      × ((w * 4 + x / 16) ∷ (x % 16 * 16 + y / 4) ∷ [] ≡ bytes)
+some-two r None _ _ bytes _ is = absurd grind
+some-two r (Some _) None _ bytes _ is = absurd grind
+some-two r (Some _) (Some _) None bytes _ is = absurd grind
+some-two r (Some w) (Some x) (Some y) bytes strictly is = (w, x, y, refl, refl, refl, grind, grind)
+
+-- The first characters of a last group are the digits of its bytes.
+one-spelled : (e : Encoding) (a b : ℕ) (bytes : List ℕ)
+    → one_byte (strict e) (value e.url_safe a) (value e.url_safe b) ≡ Some bytes
+    → encoded e bytes ≡ a ∷ b ∷ cond e.padded (pad ∷ pad ∷ []) []
+one-spelled e a b bytes is =
+  let (w, x, is_a, is_b, unused, are) = some-one (strict e) (value e.url_safe a) (value e.url_safe b) bytes refl is in
+  let digit_a = digit-value e.url_safe a w is_a in
+  let digit_b = digit-value e.url_safe b x is_b in
+  let back = digits-of-bytes w x 0 0 digit_a.1 digit_b.1 omega omega in
+  grind (digit_a.0, digit_b.0, are, back, unused)
+
+two-spelled : (e : Encoding) (a b c : ℕ) (bytes : List ℕ)
+    → two_bytes (strict e) (value e.url_safe a) (value e.url_safe b) (value e.url_safe c) ≡ Some bytes
+    → encoded e bytes ≡ a ∷ b ∷ c ∷ cond e.padded (pad ∷ []) []
+two-spelled e a b c bytes is =
+  let (w, x, y, is_a, is_b, is_c, unused, are) =
+        some-two (strict e) (value e.url_safe a) (value e.url_safe b) (value e.url_safe c) bytes refl is in
+  let digit_a = digit-value e.url_safe a w is_a in
+  let digit_b = digit-value e.url_safe b x is_b in
+  let digit_c = digit-value e.url_safe c y is_c in
+  let back = digits-of-bytes w x y 0 digit_a.1 digit_b.1 digit_c.1 omega in
+  grind (digit_a.0, digit_b.0, digit_c.0, are, back, unused)
+
+full-spelled : (e : Encoding) (a b c d : ℕ) (rest bytes : List ℕ)
+    → join (three_bytes (value e.url_safe a) (value e.url_safe b) (value e.url_safe c) (value e.url_safe d))
+        (decoded e rest) ≡ Some bytes
+    → ((tail : List ℕ) → decoded e rest ≡ Some tail → encoded e tail ≡ rest)
+    → encoded e bytes ≡ a ∷ b ∷ c ∷ d ∷ rest
+full-spelled e a b c d rest bytes is spelled =
+  let u = e.url_safe in
+  let (front, tail, is_front, is_tail, are) =
+        some-join (three_bytes (value u a) (value u b) (value u c) (value u d)) (decoded e rest) bytes is in
+  let (w, x, y, z, is_a, is_b, is_c, is_d, are_front) =
+        some-three (value u a) (value u b) (value u c) (value u d) front is_front in
+  let digit_a = digit-value u a w is_a in
+  let digit_b = digit-value u b x is_b in
+  let digit_c = digit-value u c y is_c in
+  let digit_d = digit-value u d z is_d in
+  let back = digits-of-bytes w x y z digit_a.1 digit_b.1 digit_c.1 digit_d.1 in
+  grind (digit_a.0, digit_b.0, digit_c.0, digit_d.0, are_front, are, back, spelled tail is_tail)
+
+-- A last group of four, by whether padding ends it, and whether that is two characters.
+last-spelled : (e : Encoding) (a b c d : ℕ) (bytes : List ℕ) (ends two : Bool)
+    → (e.padded && eqb d pad) ≡ ends → eqb c pad ≡ two → decoded e (a ∷ b ∷ c ∷ d ∷ []) ≡ Some bytes
+    → encoded e bytes ≡ a ∷ b ∷ c ∷ d ∷ []
+last-spelled e a b c d bytes false _ open_end _ is = full-spelled e a b c d [] bytes grind (λ tail empty. grind)
+last-spelled e a b c d bytes true true ended both is = grind (one-spelled e a b bytes)
+last-spelled e a b c d bytes true false ended single is = grind (two-spelled e a b c bytes)
+
+pub encoded-decoded : (e : Encoding) (text bytes : List ℕ) → decoded e text ≡ Some bytes → encoded e bytes ≡ text
+encoded-decoded e [] bytes is = grind
+encoded-decoded e (_ ∷ []) bytes is = absurd grind
+encoded-decoded e (a ∷ b ∷ []) bytes is = grind (one-spelled e a b bytes)
+encoded-decoded e (a ∷ b ∷ c ∷ []) bytes is = grind (two-spelled e a b c bytes)
+encoded-decoded e (a ∷ b ∷ c ∷ d ∷ []) bytes is =
+  last-spelled e a b c d bytes (e.padded && eqb d pad) (eqb c pad) refl refl is
+encoded-decoded e (a ∷ b ∷ c ∷ d ∷ next ∷ rest) bytes is =
+  full-spelled e a b c d (next ∷ rest) bytes grind (encoded-decoded e (next ∷ rest))

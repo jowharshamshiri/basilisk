@@ -1,0 +1,13 @@
+-- Copyright 2026 The basilisk contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the contracts name. The model of base64 text:
+pub mod Base64
+pub from Rattle.basilisk.specs.Base64 use *
+
+-- The model of coding in pieces:
+pub mod Pieces
+pub from Rattle.basilisk.specs.Pieces use *
+
+-- What follows from the models: the round trips, and that pieces give what the whole gives.
+pub mod Lemmas

@@ -1,0 +1,151 @@
+// Copyright 2026 The basilisk contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Reads web-platform-tests' base64.json on standard input, a list of `[text, null]` or
+//! `[text, [byte, ...]]`, and checks `decode_forgiving` on each case. A file of another form, or with
+//! another number of cases, is an error.
+
+#![dialect(Rust)]
+
+use std::io::{self, Read};
+use std::process::ExitCode;
+
+const CASES: usize = 80;
+
+struct Json {
+    bytes: Vec<u8>,
+    at: usize,
+}
+
+impl Json {
+    /// The next byte that is not whitespace, without taking it.
+    fn peek(&mut self) -> u8 {
+        while matches!(self.bytes[self.at], b' ' | b'\n' | b'\r' | b'\t') {
+            self.at += 1;
+        }
+        self.bytes[self.at]
+    }
+
+    fn expect(&mut self, byte: u8) {
+        let found = self.peek();
+        assert!(found == byte, "a different byte at {}", self.at);
+        self.at += 1;
+    }
+
+    /// Whether a list goes on: takes a ',' and says yes, or the ']' that ends it and says no.
+    fn goes_on(&mut self) -> bool {
+        if self.peek() == b',' {
+            self.at += 1;
+            return true;
+        }
+        self.expect(b']');
+        false
+    }
+
+    /// A string, as UTF-8.
+    fn text(&mut self) -> Vec<u8> {
+        self.expect(b'"');
+        let mut raw: Vec<u8> = Vec::new();
+        loop {
+            let byte = self.bytes[self.at];
+            self.at += 1;
+            match byte {
+                b'"' => return raw,
+                b'\\' => {
+                    let escape = self.bytes[self.at];
+                    self.at += 1;
+                    match escape {
+                        b't' => raw.push(b'\t'),
+                        b'n' => raw.push(b'\n'),
+                        b'f' => raw.push(0x0c),
+                        b'r' => raw.push(b'\r'),
+                        b'"' | b'\\' | b'/' => raw.push(escape),
+                        b'u' => {
+                            let mut character = String::new();
+                            character.push(self.unit());
+                            raw.extend_from_slice(character.as_bytes());
+                        }
+                        _ => panic!("an unknown escape at {}", self.at),
+                    }
+                }
+                _ => raw.push(byte),
+            }
+        }
+    }
+
+    /// The character of four hexadecimal digits. The file escapes no surrogate, which would be an error.
+    fn unit(&mut self) -> char {
+        let mut unit: u32 = 0;
+        for _ in 0..4 {
+            let digit = (self.bytes[self.at] as char).to_digit(16).expect("a hexadecimal digit");
+            unit = unit * 16 + digit;
+            self.at += 1;
+        }
+        char::from_u32(unit).expect("a character")
+    }
+
+    fn number(&mut self) -> u8 {
+        let mut number: u32 = 0;
+        assert!(self.peek().is_ascii_digit(), "no digit at {}", self.at);
+        while self.bytes[self.at].is_ascii_digit() {
+            number = number * 10 + (self.bytes[self.at] - b'0') as u32;
+            self.at += 1;
+        }
+        assert!(number < 256, "no byte before {}", self.at);
+        number as u8
+    }
+
+    /// `null`, or a list of bytes.
+    fn result(&mut self) -> Option<Vec<u8>> {
+        if self.peek() == b'n' {
+            for &byte in b"null" {
+                assert!(self.bytes[self.at] == byte, "no null at {}", self.at);
+                self.at += 1;
+            }
+            return None;
+        }
+        self.expect(b'[');
+        let mut bytes = Vec::new();
+        if self.peek() == b']' {
+            self.at += 1;
+            return Some(bytes);
+        }
+        loop {
+            bytes.push(self.number());
+            if !self.goes_on() {
+                return Some(bytes);
+            }
+        }
+    }
+}
+
+fn main() -> io::Result<ExitCode> {
+    let mut bytes = Vec::new();
+    io::stdin().read_to_end(&mut bytes)?;
+    let mut json = Json { bytes, at: 0 };
+    let mut cases = 0;
+    let mut failures = 0;
+    json.expect(b'[');
+    loop {
+        json.expect(b'[');
+        let text = json.text();
+        json.expect(b',');
+        let expected = json.result();
+        json.expect(b']');
+        cases += 1;
+        let decoded = basilisk::decode_forgiving(&text).ok();
+        if decoded != expected {
+            failures += 1;
+            println!("case {cases} failed: {text:?} gave {decoded:?}, not {expected:?}");
+        }
+        if !json.goes_on() {
+            break;
+        }
+    }
+    println!("{} of {cases} cases pass", cases - failures);
+    if failures > 0 || cases != CASES {
+        println!("all of {CASES} cases should");
+        return Ok(ExitCode::FAILURE);
+    }
+    Ok(ExitCode::SUCCESS)
+}

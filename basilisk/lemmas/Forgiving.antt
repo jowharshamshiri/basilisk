@@ -1,0 +1,33 @@
+-- Copyright 2026 The basilisk contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The Infra Standard's steps give what one pass gives that takes padding or none.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, length, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.basilisk.specs.Base64 use
+    bytes_of, chopped, dense, forgiven, forgiving, unpadded, without_padding
+
+-- Whole groups and what is left over, for any text of characters that count.
+pub chopped-in_one_pass : (text : List ℕ) → length text % 4 ≡ 0 → bytes_of unpadded (chopped text) ≡ bytes_of forgiving text
+chopped-in_one_pass [] _ = refl
+chopped-in_one_pass (_ ∷ []) whole = absurd grind
+chopped-in_one_pass (_ ∷ _ ∷ []) whole = absurd grind
+chopped-in_one_pass (_ ∷ _ ∷ _ ∷ []) whole = absurd grind
+chopped-in_one_pass (a ∷ b ∷ c ∷ d ∷ []) _ = grind
+chopped-in_one_pass (a ∷ b ∷ c ∷ d ∷ _ ∷ []) whole = absurd grind
+chopped-in_one_pass (a ∷ b ∷ c ∷ d ∷ x ∷ y ∷ rest) whole = grind (chopped-in_one_pass (x ∷ y ∷ rest) grind)
+
+pub unpadded-in_one_pass : (text : List ℕ) → length text % 4 ≢ 0 → bytes_of unpadded text ≡ bytes_of forgiving text
+unpadded-in_one_pass [] partial = absurd (partial refl)
+unpadded-in_one_pass (_ ∷ []) _ = refl
+unpadded-in_one_pass (_ ∷ _ ∷ []) _ = refl
+unpadded-in_one_pass (_ ∷ _ ∷ _ ∷ []) _ = refl
+unpadded-in_one_pass (a ∷ b ∷ c ∷ d ∷ []) partial = absurd (partial refl)
+unpadded-in_one_pass (a ∷ b ∷ c ∷ d ∷ x ∷ rest) partial =
+  grind (unpadded-in_one_pass (x ∷ rest) (λ whole. partial grind))
+
+pub forgiven-in_one_pass : (text : List ℕ) → forgiven text ≡ bytes_of forgiving (dense text)
+forgiven-in_one_pass text = grind (chopped-in_one_pass (dense text), unpadded-in_one_pass (dense text))

@@ -1,0 +1,112 @@
+-- Copyright 2026 The basilisk contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The model of coding in pieces: what an `Encoder` and a `Decoder` hold between two pieces, and what one
+-- piece does. A clause about a piece speaks of every text that could follow it, so that it says the same as
+-- if the pieces had come as one: `lemmas/Pieces.antt` proves that.
+
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, false, length, take, true, ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌
+from Rattle.basilisk.types use Base64Error, Encoding, Rules
+from Rattle.basilisk.specs.Base64 use
+    bytes_of, dense, digit, encoded, is_empty, pad, prepend, strict
+
+-- An encoder: its encoding, and the bytes, fewer than three, whose group is not full.
+pub record Encoding_state : Type 0 where
+  pub encoding : Encoding
+  pub held : List ℕ
+
+abbrev pub started : Encoding → Encoding_state
+started e = record { encoding = e; held = []; }
+
+-- A push of `bytes` keeps the text of all that was pushed, and whatever may follow.
+abbrev pub Encodes_piece : Encoding_state → List ℕ → List ℕ → Encoding_state → List ℕ → Type 0
+Encodes_piece before bytes text after text_after =
+  (after.encoding ≡ before.encoding)
+  × ((more : List ℕ) →
+      text_after ++ encoded before.encoding (after.held ++ more)
+      ≡ text ++ encoded before.encoding (before.held ++ (bytes ++ more)))
+
+-- A decoder: its rules, the characters, fewer than four, whose group is not full, whether padding has ended
+-- the text, and whether an error has.
+pub record Decoding_state : Type 0 where
+  pub rules : Rules
+  pub held : List ℕ
+  pub is_closed : Bool
+  pub has_failed : Bool
+
+abbrev pub begun : Rules → Decoding_state
+begun r = record { rules = r; held = []; is_closed = false; has_failed = false; }
+
+-- What a decoder holds, as characters: those of its values, and the first of two '=' if it was read.
+abbrev pub spelled : Bool → List ℕ → Bool → List ℕ
+spelled _ [] false = []
+spelled _ [] true = pad ∷ []
+spelled url_safe (v ∷ values) has_pad = digit url_safe v ∷ spelled url_safe values has_pad
+
+abbrev pub is_some : Option Base64Error → Bool
+is_some None = false
+is_some (Some _) = true
+
+-- Each number is a character's value.
+abbrev pub AreValues : List ℕ → Type 0
+AreValues [] = ⊤
+AreValues (v ∷ values) = (v < 64) × AreValues values
+
+-- The characters that count: forgiving rules skip whitespace.
+abbrev pub counted : Rules → List ℕ → List ℕ
+counted r text = cond r.is_forgiving (dense text) text
+
+-- The bytes still to come if `more` is the rest of the text, or `None` if it then stands for none.
+abbrev pub remaining : Decoding_state → List ℕ → Option (List ℕ)
+remaining s more =
+  cond s.has_failed None
+    (cond s.is_closed (cond (is_empty (counted s.rules more)) (Some []) None)
+      (bytes_of s.rules (s.held ++ counted s.rules more)))
+
+-- A push of `text` appends the bytes of the groups that it fills. An error leaves the bytes as they were,
+-- and means that no rest could make the text valid.
+abbrev pub Decodes_piece :
+    Decoding_state → List ℕ → List ℕ → Result ⊤ Base64Error → Decoding_state → List ℕ → Type 0
+Decodes_piece before text bytes (Ok _) after bytes_after =
+  (more : List ℕ) → prepend bytes_after (remaining after more) ≡ prepend bytes (remaining before (text ++ more))
+Decodes_piece before text bytes (Err _) after bytes_after =
+  (bytes_after ≡ bytes)
+  × ((more : List ℕ) → remaining before (text ++ more) ≡ None)
+  × ((more : List ℕ) → remaining after more ≡ None)
+
+abbrev pub Finishes : Decoding_state → List ℕ → Result ⊤ Base64Error → List ℕ → Type 0
+Finishes before bytes (Ok _) bytes_after = prepend bytes (remaining before []) ≡ Some bytes_after
+Finishes before bytes (Err _) bytes_after = (bytes_after ≡ bytes) × (remaining before [] ≡ None)
+
+-- What the private functions do.
+
+-- `before` starts `after`.
+abbrev pub Extends : List ℕ → List ℕ → Type 0
+Extends before after = take (length before) after ≡ before
+
+-- `Decodes_piece`, before a failure has taken back what was appended and is kept.
+abbrev pub Reads_piece :
+    Decoding_state → List ℕ → List ℕ → Result ⊤ Base64Error → Decoding_state → List ℕ → Type 0
+Reads_piece before text bytes (Ok _) after bytes_after =
+  (after.has_failed ≡ false)
+  × Extends bytes bytes_after
+  × ((more : List ℕ) →
+      prepend bytes_after (remaining after more) ≡ prepend bytes (remaining before (text ++ more)))
+Reads_piece before text bytes (Err _) after bytes_after =
+  Extends bytes bytes_after × ((more : List ℕ) → remaining before (text ++ more) ≡ None)
+
+-- Appends a last group's bytes, unless it has none.
+abbrev pub Appends : Option (List ℕ) → List ℕ → Result ⊤ Base64Error → List ℕ → Type 0
+Appends meaning bytes (Ok _) bytes_after = prepend bytes meaning ≡ Some bytes_after
+Appends meaning bytes (Err _) bytes_after = (bytes_after ≡ bytes) × (meaning ≡ None)
+
+-- A full group's text and bytes.
+abbrev pub group_text : Encoding → ℕ → ℕ → ℕ → List ℕ
+group_text e a b c =
+  digit e.url_safe (a / 4) ∷ digit e.url_safe (a % 4 * 16 + b / 16) ∷ digit e.url_safe (b % 16 * 4 + c / 64)
+    ∷ digit e.url_safe (c % 64) ∷ []
+
+abbrev pub group_bytes : ℕ → ℕ → ℕ → ℕ → List ℕ
+group_bytes a b c d = (a * 4 + b / 16) ∷ (b % 16 * 16 + c / 4) ∷ (c % 4 * 64 + d) ∷ []

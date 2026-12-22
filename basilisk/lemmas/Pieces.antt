@@ -1,0 +1,62 @@
+-- Copyright 2026 The basilisk contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Pieces give what the whole gives: pushes compose, and a coder that starts afresh and ends gives what the
+-- model says of all that was pushed.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, length, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.basilisk.specs.Base64 use bytes_of, decoded, encoded, prepend, strict
+from Rattle.basilisk.specs.Pieces use
+    Decodes_piece, Decoding_state, Encodes_piece, Encoding_state, Finishes, begun, remaining, started
+from Rattle.basilisk.types use Base64Error, Encoding
+from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+-- Two pushes are one push of both pieces.
+pub encodes-both : (s0 s1 s2 : Encoding_state) (one two t0 t1 t2 : List ℕ)
+    → Encodes_piece s0 one t0 s1 t1 → Encodes_piece s1 two t1 s2 t2 → Encodes_piece s0 (one ++ two) t0 s2 t2
+encodes-both s0 s1 s2 one two t0 t1 t2 first second = (second.0 ∙ first.0, λ more.
+    grind (append_assoc, first.0, first.1 (two ++ more), second.1 more))
+
+-- From `new` to `finish`, an encoder appends the text of all the bytes.
+pub encodes-whole : (e : Encoding) (s : Encoding_state) (bytes text text_after : List ℕ)
+    → Encodes_piece (started e) bytes text s text_after
+    → text_after ++ encoded s.encoding s.held ≡ text ++ encoded e bytes
+encodes-whole e s bytes text text_after pushed = grind (append-nil, pushed.0, pushed.1 [])
+
+pub decodes-both : (s0 s1 s2 : Decoding_state) (one two b0 b1 b2 : List ℕ)
+    → Decodes_piece s0 one b0 (Ok tt) s1 b1 → Decodes_piece s1 two b1 (Ok tt) s2 b2
+    → Decodes_piece s0 (one ++ two) b0 (Ok tt) s2 b2
+decodes-both s0 s1 s2 one two b0 b1 b2 first second = λ more.
+    grind (append_assoc, first (two ++ more), second more)
+
+pub prepend-nothing : (rest : Option (List ℕ)) → prepend [] rest ≡ rest
+prepend-nothing None = refl
+prepend-nothing (Some _) = refl
+
+pub prepend-none : (front : List ℕ) (rest : Option (List ℕ)) → prepend front rest ≡ None → rest ≡ None
+prepend-none front None is = refl
+prepend-none front (Some _) is = absurd grind
+
+-- From `new` to `finish` with no error, a decoder gives the bytes of all the text.
+pub decodes-whole : (e : Encoding) (s : Decoding_state) (text bytes bytes_after : List ℕ)
+    → Decodes_piece (begun (strict e)) text [] (Ok tt) s bytes → Finishes s bytes (Ok tt) bytes_after
+    → decoded e text ≡ Some bytes_after
+decodes-whole e s text bytes bytes_after pushed finished =
+  grind (append-nil, prepend-nothing (decoded e text), pushed [], finished)
+
+-- An error of any piece, or at the end, means that the whole text stands for no bytes.
+pub refuses-piece : (e : Encoding) (s1 s2 : Decoding_state) (one two rest b1 b2 : List ℕ) (error : Base64Error)
+    → Decodes_piece (begun (strict e)) one [] (Ok tt) s1 b1 → Decodes_piece s1 two b1 (Err error) s2 b2
+    → decoded e (one ++ (two ++ rest)) ≡ None
+refuses-piece e s1 s2 one two rest b1 b2 error first second =
+  grind (prepend-nothing (decoded e (one ++ (two ++ rest))), first (two ++ rest), second.1 rest)
+
+pub refuses-end : (e : Encoding) (s : Decoding_state) (text b1 b2 : List ℕ) (error : Base64Error)
+    → Decodes_piece (begun (strict e)) text [] (Ok tt) s b1 → Finishes s b1 (Err error) b2
+    → decoded e text ≡ None
+refuses-end e s text b1 b2 error pushed ended =
+  grind (append-nil, prepend-nothing (decoded e text), pushed [], ended.1)

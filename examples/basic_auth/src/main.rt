@@ -1,0 +1,47 @@
+// Copyright 2026 The basilisk contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Prints the header that logs in to a web server by HTTP Basic authentication (RFC 7617):
+//!
+//!     basic_auth USER PASSWORD
+//!
+//! `credentials` is proved to give what the RFC says, from basilisk's contract.
+
+#![targets("x86_64-linux")]
+
+/// The credentials: "Basic ", and the base64 text of the user, a colon and the password.
+#[total]
+fn credentials(user: &str, password: &str) -> String
+    ensures { result ≡ specs.credentials user.now password.now }
+{
+    let mut pair = String::new();
+    pair.push_str(user);
+    pair.push(':');
+    pair.push_str(password);
+    let mut value = String::new();
+    value.push_str("Basic ");
+    basilisk::STANDARD.encode_into(pair.as_bytes(), &mut value);
+    value
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let mut arguments = std::env::args();
+    let _program = arguments.next();
+    let (Some(user), Some(password), None) = (arguments.next(), arguments.next(), arguments.next()) else {
+        println!("usage: basic_auth USER PASSWORD");
+        return 2;
+    };
+    if user.as_bytes().contains(&b':') {
+        println!("a user's name cannot hold a colon");
+        return 2;
+    }
+    println!("Authorization: {}", credentials(user.as_str(), password.as_str()));
+    0
+}
+
+/// RFC 7617, section 2.
+#[test]
+fn gives_the_rfcs_example() {
+    assert!(credentials("Aladdin", "open sesame").as_bytes() == b"Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==");
+}

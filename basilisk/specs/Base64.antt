@@ -1,0 +1,178 @@
+-- Copyright 2026 The basilisk contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The model of base64 text. Text and bytes are lists of numbers: a character is its ASCII code.
+--
+-- `encoded` and `decoded` follow RFC 4648, sections 4 and 5, and `forgiven` follows the "forgiving-base64
+-- decode" of the WHATWG Infra Standard. Each is short, to be compared with its standard's text.
+
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, leb, length, ltb, not, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌
+from Rattle.basilisk.types use Base64Error, Encoding, Rules
+
+-- The four encodings, by the names of the crate's constants. A contract cannot name a constant that is a struct,
+-- so one that speaks of an encoding names these.
+abbrev pub STANDARD : Encoding
+STANDARD = record { url_safe = false; padded = true; }
+
+abbrev pub STANDARD_NO_PAD : Encoding
+STANDARD_NO_PAD = record { url_safe = false; padded = false; }
+
+abbrev pub URL_SAFE : Encoding
+URL_SAFE = record { url_safe = true; padded = true; }
+
+abbrev pub URL_SAFE_NO_PAD : Encoding
+URL_SAFE_NO_PAD = record { url_safe = true; padded = false; }
+
+-- The characters.
+
+-- '=' is 61.
+abbrev pub pad : ℕ
+pad = 61
+
+-- The character of a value below 64: 'A' is 65, 'a' is 97 and '0' is 48. The last two are '+' (43) and
+-- '/' (47), or in the URL-safe alphabet '-' (45) and '_' (95).
+abbrev pub digit : Bool → ℕ → ℕ
+digit url_safe v =
+  cond (ltb v 26) (65 + v)
+    (cond (ltb v 52) (97 + (v - 26))
+      (cond (ltb v 62) (48 + (v - 52))
+        (cond (eqb v 62) (cond url_safe 45 43) (cond url_safe 95 47))))
+
+-- The value of a character, which only the 64 of the alphabet have.
+abbrev pub value : Bool → ℕ → Option ℕ
+value url_safe c =
+  cond (leb 65 c && leb c 90) (Some (c - 65))
+    (cond (leb 97 c && leb c 122) (Some (c - 97 + 26))
+      (cond (leb 48 c && leb c 57) (Some (c - 48 + 52))
+        (cond (eqb c (cond url_safe 45 43)) (Some 62)
+          (cond (eqb c (cond url_safe 95 47)) (Some 63) None))))
+
+-- Encoding.
+
+-- Three bytes are four characters of six bits each. One byte left over is two characters, and two bytes are
+-- three, whose unused bits are zero; padding fills the group.
+abbrev pub encoded : Encoding → List ℕ → List ℕ
+encoded _ [] = []
+encoded e (a ∷ []) =
+  digit e.url_safe (a / 4) ∷ digit e.url_safe (a % 4 * 16) ∷ cond e.padded (pad ∷ pad ∷ []) []
+encoded e (a ∷ b ∷ []) =
+  digit e.url_safe (a / 4) ∷ digit e.url_safe (a % 4 * 16 + b / 16) ∷ digit e.url_safe (b % 16 * 4)
+    ∷ cond e.padded (pad ∷ []) []
+encoded e (a ∷ b ∷ c ∷ rest) =
+  digit e.url_safe (a / 4) ∷ digit e.url_safe (a % 4 * 16 + b / 16) ∷ digit e.url_safe (b % 16 * 4 + c / 64)
+    ∷ digit e.url_safe (c % 64) ∷ encoded e rest
+
+-- Decoding.
+
+-- The bytes of a group's values: one byte from two characters, two from three, three from four. The bits
+-- that no byte uses have to be zero, unless the rules drop them.
+abbrev pub one_byte : Rules → Option ℕ → Option ℕ → Option (List ℕ)
+one_byte _ None _ = None
+one_byte _ (Some _) None = None
+one_byte r (Some a) (Some b) = cond (r.is_forgiving || eqb (b % 16) 0) (Some ((a * 4 + b / 16) ∷ [])) None
+
+abbrev pub two_bytes : Rules → Option ℕ → Option ℕ → Option ℕ → Option (List ℕ)
+two_bytes _ None _ _ = None
+two_bytes _ (Some _) None _ = None
+two_bytes _ (Some _) (Some _) None = None
+two_bytes r (Some a) (Some b) (Some c) =
+  cond (r.is_forgiving || eqb (c % 4) 0) (Some ((a * 4 + b / 16) ∷ (b % 16 * 16 + c / 4) ∷ [])) None
+
+abbrev pub three_bytes : Option ℕ → Option ℕ → Option ℕ → Option ℕ → Option (List ℕ)
+three_bytes None _ _ _ = None
+three_bytes (Some _) None _ _ = None
+three_bytes (Some _) (Some _) None _ = None
+three_bytes (Some _) (Some _) (Some _) None = None
+three_bytes (Some a) (Some b) (Some c) (Some d) =
+  Some ((a * 4 + b / 16) ∷ (b % 16 * 16 + c / 4) ∷ (c % 4 * 64 + d) ∷ [])
+
+-- `front`, before the bytes that the rest of a text stands for, if it stands for any.
+abbrev pub prepend : List ℕ → Option (List ℕ) → Option (List ℕ)
+prepend _ None = None
+prepend front (Some rest) = Some (front ++ rest)
+
+abbrev pub join : Option (List ℕ) → Option (List ℕ) → Option (List ℕ)
+join None _ = None
+join (Some front) rest = prepend front rest
+
+abbrev pub is_empty : List ℕ → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+-- The bytes that a text stands for under some rules, or `None` if it stands for none. Padding can only end
+-- the last group of four.
+abbrev pub bytes_of : Rules → List ℕ → Option (List ℕ)
+bytes_of _ [] = Some []
+bytes_of _ (_ ∷ []) = None
+bytes_of r (a ∷ b ∷ []) =
+  cond r.needs_padding None (one_byte r (value r.url_safe a) (value r.url_safe b))
+bytes_of r (a ∷ b ∷ c ∷ []) =
+  cond r.needs_padding None (two_bytes r (value r.url_safe a) (value r.url_safe b) (value r.url_safe c))
+bytes_of r (a ∷ b ∷ c ∷ d ∷ rest) =
+  cond (r.takes_padding && (eqb d pad && is_empty rest))
+    (cond (eqb c pad) (one_byte r (value r.url_safe a) (value r.url_safe b))
+      (two_bytes r (value r.url_safe a) (value r.url_safe b) (value r.url_safe c)))
+    (join (three_bytes (value r.url_safe a) (value r.url_safe b) (value r.url_safe c) (value r.url_safe d))
+      (bytes_of r rest))
+
+-- An encoding's rules: it is padded always or never, and no unused bit is set.
+abbrev pub strict : Encoding → Rules
+strict e = record {
+  url_safe = e.url_safe; takes_padding = e.padded; needs_padding = e.padded; is_forgiving = false;
+}
+
+abbrev pub decoded : Encoding → List ℕ → Option (List ℕ)
+decoded e text = bytes_of (strict e) text
+
+-- Forgiving decoding, by the Infra Standard's steps.
+
+-- ASCII whitespace: tab, line feed, form feed, carriage return and space.
+abbrev pub is_space : ℕ → Bool
+is_space c = eqb c 9 || (eqb c 10 || (eqb c 12 || (eqb c 13 || eqb c 32)))
+
+-- Step 1 removes all ASCII whitespace.
+abbrev pub dense : List ℕ → List ℕ
+dense [] = []
+dense (c ∷ rest) = cond (is_space c) (dense rest) (c ∷ dense rest)
+
+-- Step 2 removes one or two '=' that end the text, if its length divides by 4.
+abbrev pub chopped : List ℕ → List ℕ
+chopped [] = []
+chopped (a ∷ []) = cond (eqb a pad) [] (a ∷ [])
+chopped (a ∷ b ∷ []) = cond (eqb b pad) (cond (eqb a pad) [] (a ∷ [])) (a ∷ b ∷ [])
+chopped (a ∷ b ∷ c ∷ rest) = a ∷ chopped (b ∷ c ∷ rest)
+
+abbrev pub without_padding : List ℕ → List ℕ
+without_padding text = cond (eqb (length text % 4) 0) (chopped text) text
+
+-- The other steps: a length that leaves 1 when divided by 4 fails, and so does any character that is not of
+-- the standard alphabet, '=' among them. Unused bits are dropped.
+abbrev pub unpadded : Rules
+unpadded = record { url_safe = false; takes_padding = false; needs_padding = false; is_forgiving = true; }
+
+abbrev pub forgiven : List ℕ → Option (List ℕ)
+forgiven text = bytes_of unpadded (without_padding (dense text))
+
+-- The same in one pass, as the code reads: whitespace is skipped, and padding taken or not.
+-- `lemmas/Forgiving.antt` proves that it gives what the steps give.
+abbrev pub forgiving : Rules
+forgiving = record { url_safe = false; takes_padding = true; needs_padding = false; is_forgiving = true; }
+
+-- What a function's result says of the bytes that its text stands for. Which error it is, the contracts
+-- leave open.
+abbrev pub Tells : Option (List ℕ) → Result (List ℕ) Base64Error → Type 0
+Tells meaning (Ok bytes) = meaning ≡ Some bytes
+Tells meaning (Err _) = meaning ≡ None
+
+abbrev pub Decodes : Encoding → List ℕ → Result (List ℕ) Base64Error → Type 0
+Decodes e text result = Tells (decoded e text) result
+
+abbrev pub Forgives : List ℕ → Result (List ℕ) Base64Error → Type 0
+Forgives text result = Tells (forgiven text) result
+
+-- Each number is a byte.
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes [] = ⊤
+AreBytes (byte ∷ rest) = (byte < 256) × AreBytes rest
