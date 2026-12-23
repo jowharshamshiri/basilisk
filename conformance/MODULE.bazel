@@ -12,5 +12,5 @@ bazel_dep(name = "rattle", version = "0.1.0")
 bazel_dep(name = "basilisk", version = "0.1.0")
 local_path_override(
     module_name = "basilisk",
-    path = "../basilisk",
+    path = "..",
 )

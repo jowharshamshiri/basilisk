@@ -2,8 +2,8 @@
 # Copyright 2026 The basilisk contributors
 # SPDX-License-Identifier: Apache-2.0
 
-# Shows that basilisk's tests and proofs find defects: breaks one thing at a time in a copy of the package,
-# and checks that the test named for it fails, and that the package's proofs refuse the code as well.
+# Shows that basilisk's tests and proofs find defects: breaks one thing at a time in a copy of the can,
+# and checks that the test named for it fails, and that the can's proofs refuse the code as well.
 #
 #   tools/mutants.sh [--tests | --proofs] WORK [NAME...]
 #
@@ -35,7 +35,7 @@ in_copy() {
 # contracts leave open, an error's position or its message, which only the tests can find.
 mutant() {
   local name=$1 test=$2 old=$3 new=$4 source rest
-  source=$(cat "$root/basilisk/src/lib.rt"; echo .)
+  source=$(cat "$root/src/lib.rt"; echo .)
   source=${source%.}
   rest=${source#*"$old"}
   [ "$rest" != "$source" ] || { echo "error: $name: the source has no such text" >&2; exit 1; }
@@ -57,7 +57,7 @@ mutant() {
     fi
   fi
   if [ $half != tests ] && [ -z "${tests_only:-}" ]; then
-    cp "$root/basilisk/BUILD.bazel" "$work/basilisk/BUILD.bazel"
+    cp "$root/BUILD.bazel" "$work/basilisk/BUILD.bazel"
     if in_copy "$name.proofs" build //:basilisk; then
       echo "MISSED  $name: every proof checks"
       missed=1
@@ -71,8 +71,8 @@ mutant() {
 }
 
 mkdir "$work/basilisk"
-(cd "$root/basilisk" && cp -r MODULE.bazel BUILD.bazel src specs proofs lemmas "$work/basilisk/")
-sed -E 's/^(rattle_library|rattle_test)\($/&\n    proved = False,/' "$root/basilisk/BUILD.bazel" > "$work/BUILD.unproved"
+(cd "$root" && cp -r MODULE.bazel BUILD.bazel src specs proofs lemmas "$work/basilisk/")
+sed -E 's/^(rattle_library|rattle_test)\($/&\n    proved = False,/' "$root/BUILD.bazel" > "$work/BUILD.unproved"
 
 mutant last-group encodes_and_decodes_the_rfcs_vectors \
   'text.push(digit(encoding.url_safe, b % 16 * 4));' 'text.push(digit(encoding.url_safe, b % 16 * 2));'
