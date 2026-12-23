@@ -1,0 +1,10 @@
+schema = 1
+name = "basilisk"
+kind = "lib"
+version = "{{ project.version }}"
+sdk = "0.1.0"
+description = "Base64 encoding and decoding (RFC 4648), whole or in pieces, and the forgiving decoding of web standards, proved correct"
+homepage = "https://github.com/jowharshamshiri/basilisk"
+license = "Apache-2.0"
+
+[dependencies]
