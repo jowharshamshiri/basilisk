@@ -24,7 +24,7 @@ names=" $* "
 missed=0
 ran=0
 
-# in_copy LOG COMMAND...: runs the SDK's Bazel in the copy.
+# in_copy LOG COMMAND...: runs the toolchain's Bazel in the copy.
 in_copy() {
   local log=$1
   shift

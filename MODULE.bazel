@@ -3,9 +3,9 @@
 
 module(name = "can.basilisk")
 
-bazel_dep(name = "rattle", version = "0.1.0")
+bazel_dep(name = "rattle", version = "0.3.58")
 local_path_override(
     module_name = "rattle",
-    path = ".rack/sdk/rattle",
+    path = ".rack/toolchain/rattle",
 )
-# rack-generated sha256:7c26952736dff773441d2a8d7c1117b6fabf8448f56a4bfd48d64b872bd6138e
+# rack-generated sha256:f90731a2f0009ccf79b22ff4387cace00e60bd7096b79c631c7b2d1e81b90363

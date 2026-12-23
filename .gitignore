@@ -1,4 +1,4 @@
-# Bazel's links and state, and the link to the SDK that tools/bazel.sh makes.
+# Bazel's links and state, and the link to the toolchain that tools/bazel.sh makes.
 bazel-*
 MODULE.bazel.lock
 .rack/

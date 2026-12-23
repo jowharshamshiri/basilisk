@@ -1,7 +1,7 @@
 # Conformance
 
 `run.sh` runs `basilisk::decode_forgiving` on every case of web-platform-tests' forgiving-base64 list and
-fails if one gives another result. It needs an installed RattleRack SDK 0.1.0.
+fails if one gives another result. It needs an installed Rattle toolchain 0.3.58.
 
 | File | From |
 |---|---|

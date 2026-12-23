@@ -5,8 +5,8 @@ module(
     name = "conformance",
 )
 
-# tools/bazel.sh says where the SDK's Rattle is.
-bazel_dep(name = "rattle", version = "0.1.0")
+# tools/bazel.sh says where the toolchain's Rattle is.
+bazel_dep(name = "rattle", version = "0.3.58")
 
 bazel_dep(name = "can.basilisk", repo_name = "basilisk")
 local_path_override(

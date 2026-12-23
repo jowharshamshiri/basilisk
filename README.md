@@ -90,7 +90,7 @@ three characters.
 
 ## What is proved
 
-`rack build` checks these claims, with SDK 0.1.0. `specs/Base64.antt` is the model: short definitions, written to
+`rack build` checks these claims, with toolchain 0.3.58. `specs/Base64.antt` is the model: short definitions, written to
 be compared with the text of the two standards.
 
 | | Claim |
@@ -121,7 +121,7 @@ repository's `conformance/` runs `decode_forgiving` on the 80 cases of web-platf
 commit `6b199f22`, and all pass.
 
 Rattle is experimental research software: a proof is checked by that toolchain, under the assumptions that the
-SDK's proof report states. A program built with proofs off has only the tests.
+toolchain's proof report states. A program built with proofs off has only the tests.
 
 ## Standards
 
