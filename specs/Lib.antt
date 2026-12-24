@@ -11,3 +11,6 @@ pub from Rattle.basilisk.specs.Pieces use *
 
 -- What follows from the models: the round trips, and that pieces give what the whole gives.
 pub mod Lemmas
+
+-- What the functions may do beside giving their results.
+pub mod Allows

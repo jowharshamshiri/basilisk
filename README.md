@@ -100,6 +100,7 @@ be compared with the text of the two standards.
 | `decode_forgiving` | **Correct**, in the same sense, by the steps of the Infra Standard. |
 | `Encoder`, `Decoder` | **Correct.** Pieces, split anywhere, give what the model gives for the whole. |
 | Printing an error | **In bounds.** |
+| All of them | They do nothing beside giving their results but **allocate** (`specs/Allows.antt`): no file, clock or device. A crate that proves such a limit of itself can call them. |
 
 Everything but printing an error is also **total**: it ends and never panics, for every input. That does not cover
 running out of memory or stack.
